@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MuseMacControl — Native macOS computer use for Muse</title>
+  <meta name="description" content="Native macOS Swift app giving Muse full, permission-scoped computer use and persistent terminal access over Noise-over-WebSocket.">
+  <meta property="og:title" content="MuseMacControl">
+  <meta property="og:description" content="Native macOS Swift app giving Muse full, permission-scoped computer use and persistent terminal access over Noise-over-WebSocket.">
+  <meta property="og:image" content="https://dimaurovincenzo.github.io/muse-mac-control/social-preview.png">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="MuseMacControl">
+  <meta name="twitter:description" content="Native macOS Swift app giving Muse full, permission-scoped computer use and persistent terminal access over Noise-over-WebSocket.">
+  <meta name="twitter:image" content="https://dimaurovincenzo.github.io/muse-mac-control/social-preview.png">
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-elev: #10182a;
+      --line: #243049;
+      --text: #e8eefc;
+      --muted: #9aabc8;
+      --accent: #5ec8ff;
+      --accent-2: #8b7cff;
+      --ok: #3dd68c;
+      --warn: #f0c14d;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { width: min(1080px, calc(100% - 40px)); margin: 0 auto; }
+    header.hero { padding: 72px 0 40px; text-align: center; background: radial-gradient(1200px 400px at 50% -10%, #163056 0%, var(--bg) 70%); }
+    header.hero img.icon { width: 96px; height: 96px; border-radius: 22px; }
+    h1 { margin: 18px 0 10px; font-size: clamp(2rem, 5vw, 3.2rem); letter-spacing: -0.03em; }
+    .lede { margin: 0 auto 22px; max-width: 46rem; color: var(--muted); font-size: 1.1rem; }
+    .actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+    .btn { display: inline-block; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); color: var(--text); background: var(--bg-elev); }
+    .btn.primary { background: linear-gradient(90deg, #1d6f9a, #4b3ea8); border-color: transparent; }
+    .btn:hover { text-decoration: none; filter: brightness(1.08); }
+    .note { margin: 28px auto 0; max-width: 46rem; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); background: rgba(16,24,42,.8); text-align: left; }
+    section { padding: 28px 0 12px; }
+    h2 { margin: 0 0 16px; font-size: 1.4rem; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .card { background: var(--bg-elev); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+    .card h3 { margin: 0 0 8px; font-size: 1.02rem; }
+    .card p { margin: 0; color: var(--muted); }
+    .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .shots figure { margin: 0; background: var(--bg-elev); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+    .shots img { display: block; width: 100%; height: auto; }
+    .shots figcaption { padding: 10px 12px; color: var(--muted); font-size: .92rem; }
+    ul.sec { margin: 0; padding-left: 1.1rem; color: var(--muted); }
+    ul.sec li { margin: 6px 0; }
+    footer { padding: 36px 0 48px; color: var(--muted); border-top: 1px solid var(--line); margin-top: 28px; }
+    .docs { display: flex; gap: 14px; flex-wrap: wrap; }
+    @media (max-width: 800px) {
+      .grid, .shots { grid-template-columns: 1fr; }
+      header.hero { padding-top: 48px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <img class="icon" src="app-icon.png" width="96" height="96" alt="MuseMacControl app icon">
+      <h1>MuseMacControl</h1>
+      <p class="lede">Native macOS Swift app giving Muse full, permission-scoped computer use and persistent terminal access over Noise-over-WebSocket.</p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/dimaurovincenzo/muse-mac-control/releases">Download v0.2.0</a>
+        <a class="btn" href="https://github.com/dimaurovincenzo/muse-mac-control">GitHub repository</a>
+      </div>
+      <p class="note"><strong>Unofficial project.</strong> MuseMacControl is an independent open-source project built on Meta's open <code>muse-gadget-sdk</code> protocol. It is not affiliated with or endorsed by Meta.</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section>
+      <h2>Features</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>Native Swift</h3>
+          <p>ScreenCaptureKit, CGEvent, Accessibility, and a POSIX PTY. No Python or Node runtime.</p>
+        </article>
+        <article class="card">
+          <h3>23 capabilities</h3>
+          <p>Screen, input, UI, windows, files, and persistent terminals, including <code>action.batch</code> and <code>screen.send_to_chat</code>.</p>
+        </article>
+        <article class="card">
+          <h3>Kill switch</h3>
+          <p>One toggle in the menu or control panel disconnects the link and closes open terminal sessions.</p>
+        </article>
+        <article class="card">
+          <h3>Noise XX</h3>
+          <p>The Muse WebSocket is authenticated, then encrypted with Noise-over-WebSocket end to end.</p>
+        </article>
+        <article class="card">
+          <h3>Onboarding and panel</h3>
+          <p>Four-step Setup, a daily control panel, and a menu-bar agent with live English and Italian UI.</p>
+        </article>
+        <article class="card">
+          <h3>Keychain only</h3>
+          <p>Device tokens stay in the Keychain. Logs and status print present or absent, never the secret.</p>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Screenshots</h2>
+      <div class="shots">
+        <figure>
+          <img src="screenshots/onboarding-welcome.png" alt="Onboarding welcome screen with synthetic demo data">
+          <figcaption>Setup, step 1 of 4. Synthetic demo data.</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/dashboard.png" alt="Control panel with synthetic demo data">
+          <figcaption>Control panel. Synthetic demo data.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <h2>Security highlights</h2>
+      <ul class="sec">
+        <li>macOS TCC: Screen Recording, Accessibility, and Automation stay under System Settings.</li>
+        <li>Commands return <code>permission_denied</code> instead of raising a prompt themselves.</li>
+        <li>Kill switch is checked before every command. It does not use a global hotkey.</li>
+        <li>Public v0.2.0 builds are ad-hoc signed. Clear the Gatekeeper quarantine after download.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Docs</h2>
+      <p class="docs">
+        <a href="https://github.com/dimaurovincenzo/muse-mac-control/blob/main/README.md">README</a>
+        <a href="https://github.com/dimaurovincenzo/muse-mac-control/blob/main/ARCHITECTURE.md">Architecture</a>
+        <a href="https://github.com/dimaurovincenzo/muse-mac-control/blob/main/SECURITY.md">Security</a>
+        <a href="https://github.com/dimaurovincenzo/muse-mac-control/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/dimaurovincenzo/muse-mac-control/blob/main/CHANGELOG.md">Changelog</a>
+      </p>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">MIT License. MuseMacControl contributors.</div>
+  </footer>
+</body>
+</html>

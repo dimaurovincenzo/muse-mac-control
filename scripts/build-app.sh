@@ -1,9 +1,33 @@
 #!/bin/bash
 # Assemble dist/MuseMacControl.app from a SwiftPM release build and sign it.
+# Default: Apple Development identity when present, otherwise ad-hoc.
+# --adhoc or SIGN_IDENTITY=- : always codesign --force --deep --sign -
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+
+ADHOC=0
+for arg in "$@"; do
+  case "$arg" in
+    --adhoc) ADHOC=1 ;;
+    -h|--help)
+      echo "Usage: scripts/build-app.sh [--adhoc]"
+      echo "  --adhoc          Sign with codesign --force --deep --sign -"
+      echo "  SIGN_IDENTITY=-  Same as --adhoc"
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $arg" >&2
+      echo "Usage: scripts/build-app.sh [--adhoc]" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ "${SIGN_IDENTITY:-}" == "-" ]]; then
+  ADHOC=1
+fi
 
 BUILD_CONFIG="${BUILD_CONFIG:-release}"
 APP_BUNDLE_ID="${APP_BUNDLE_ID:-io.musemaccontrol.app}"
@@ -83,20 +107,24 @@ cat > "$STAGE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-if [[ -n "${APP_SIGN_IDENTITY:-}" ]]; then
-  IDENTITY="$APP_SIGN_IDENTITY"
-  echo "signing: configured identity"
+if [[ "$ADHOC" -eq 1 ]]; then
+  echo "signing: ad-hoc"
+  codesign --force --deep --sign - --timestamp=none "$STAGE"
 else
-  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:.*\)"/\1/p' | head -n 1 || true)"
-  if [[ -z "$IDENTITY" ]]; then
-    IDENTITY="-"
-    echo "signing: ad-hoc"
+  if [[ -n "${APP_SIGN_IDENTITY:-}" ]]; then
+    IDENTITY="$APP_SIGN_IDENTITY"
+    echo "signing: configured identity"
   else
-    echo "signing: Apple Development identity"
+    IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:.*\)"/\1/p' | head -n 1 || true)"
+    if [[ -z "$IDENTITY" ]]; then
+      IDENTITY="-"
+      echo "signing: ad-hoc"
+    else
+      echo "signing: Apple Development identity"
+    fi
   fi
+  codesign --force --sign "$IDENTITY" --timestamp=none "$STAGE"
 fi
-
-codesign --force --sign "$IDENTITY" --timestamp=none "$STAGE"
 codesign --verify --deep --strict "$STAGE"
 rm -rf "$PREV"
 if [[ -d "$APP" ]]; then

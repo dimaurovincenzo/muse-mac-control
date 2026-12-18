@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a defect in MuseMacControl
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste tokens, muse-auth JSON, or Keychain exports. For security issues, use GitHub Security Advisories (private vulnerability reporting) instead of this form.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `MuseMacControl --version`, or the GitHub release tag.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: macos
+    attributes:
+      label: macOS version
+      options:
+        - macOS 14
+        - macOS 15
+        - macOS 16
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduction
+      description: CLI flags, command names, and steps. Redact secrets.
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Redacted stderr or `--status` output. No tokens.
+      render: shell
+    validations:
+      required: false

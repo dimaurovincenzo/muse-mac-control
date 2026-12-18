@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # muse-gadget-sdk is not vendored in this repository. Package.swift has no
+      # SDK dependency: the app implements the protocol itself. MuseProtocolTests
+      # runs the optional Python Noise interop check only when
+      # MUSE_GADGET_SDK_PATH is set; leaving it unset skips that test on a clean
+      # checkout. swift build and swift test do not need the SDK.
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Build
+        run: swift build
+
+      - name: Test
+        run: swift test
