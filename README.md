@@ -17,17 +17,49 @@ The default bundle identifier is `io.musemaccontrol.app`. Override it with `APP_
 
 `system.run` executes a shell on this Mac. `terminal.*` keeps PTY sessions. `file.read` and `file.write` follow the Muse gadget SDK file contract and run as the current user on absolute paths. `input.mouse` and `input.keyboard` post events into the current session. Treat a paired Muse as a trusted operator.
 
+## Onboarding and control panel
+
+The menu-bar app opens Setup when the Keychain has no device token, or when Screen Recording or Accessibility is missing. **Open Setup / Onboarding…** and **Open Control Panel…** are always in the menu. `--show-onboarding` opens Setup on launch.
+
+```mermaid
+flowchart LR
+    Welcome["Welcome and local security"] --> SignIn["Muse sign-in"]
+    SignIn --> Permissions["macOS permissions"]
+    Permissions --> Ready["Connect and ready"]
+    Ready --> Panel["Control panel"]
+```
+
+Sign-in is native: email or phone, optional region, one-time code, then account choice or two-factor when Muse asks for it, then a gadget SDK token minted into the Keychain. **Import from muse-auth JSON…** still reads a file you pick. Credentials that are already stored show an **Already Signed In** banner with present or absent only.
+
+The control panel is the daily surface: connection pill, kill switch, uptime, command count, PTY sessions, the 20 exposed commands, permission status, connect and disconnect, launch at login, and a redacted activity log.
+
+The pictures below are rendered from synthetic demo data. They do not come from a Keychain, a network call, or a real machine name.
+
+![Welcome](docs/screenshots/onboarding-welcome.png)
+
+![Muse sign-in](docs/screenshots/onboarding-auth.png)
+
+![macOS permissions](docs/screenshots/onboarding-permissions.png)
+
+![Connect and ready](docs/screenshots/onboarding-ready.png)
+
+![Control panel](docs/screenshots/dashboard.png)
+
 ## Runtime
 
 `ConnectionSupervisor` owns one link. It loads credentials, refreshes the device token when it is at least 10800 seconds old, calls `fetch_vms`, and opens `LinkSession`. The WebSocket bearer is the VM auth token from that list, not the device access token. The VM is the stored `vm_id` when it is still in the list, otherwise the default VM, otherwise the first VM. The Noise host is the stored `noise_host`, or `hatch.metaaivm.com` when that field was not imported. The `link.register` node id is `device_id`. `identity_id` is stored when present and is not used as the node id.
 
 Status is `disconnected`, `connecting`, `connected`, `reconnecting`, `killSwitchActive`, or `missingCredentials`, plus VM id, connected-since / uptime, commands executed, and the active PTY count. A command counts only when it is not rejected by the kill switch.
 
+Phase changes, the VM list count, `authRejected`, `unpaired`, and each command result (`name` plus `ok` or `error`) are written to stderr and to an in-memory activity log of 100 entries. Every line passes through the same redaction as the credential logger. The log stores the phase and the count. It does not store tokens, URLs, parameters, or payloads.
+
 On HTTP 401 from `fetch_vms`, and on a link close reported as `authRejected`, the supervisor refreshes the device pair, writes the new pair and `access_token_saved_at` before reconnecting, fetches VMs again, and updates the session's VM token. Refreshes are serialized: a second caller waits for the in-flight refresh.
 
 Sleep closes the current session and cancels in-flight invokes. Wake refreshes a stale token, then connects again with backoff reset. An unsatisfied network path marks the link offline and stops it. The path becoming satisfied again, or the interface set changing, forces a clean reconnect with backoff reset. The first satisfied path only records a baseline. Duplicate sleep, wake, and path events are ignored.
 
 `link.unpaired` stops the session and does not start another one. Disconnect does the same until Connect. Launch of the menu-bar app and `--run-daemon` call Connect when credentials exist and the kill switch is off. Import does not connect by itself.
+
+`--run-daemon` treats the first `SIGTERM` or `SIGINT` as shutdown. It logs `[info] shutting down`, stops the sleep and network monitors, cancels an in-flight connect, stops the link, and closes PTY sessions. If that work is still running after 1.5 seconds, the process still exits 0. A second signal does not start a second shutdown.
 
 Network and Keychain work for Connect, Disconnect, import, and the launch-agent toggle run off the main thread. The menu reads a cached status snapshot.
 
@@ -45,7 +77,7 @@ The menu item **Kill Switch** and `UserDefaults` key `killSwitchActive` share on
 
 `LSUIElement` is true and the process uses the accessory activation policy, so there is no Dock icon. The status item uses template SF Symbols: checkmark when connected, a circular arrow while connecting or reconnecting, a raised hand for the kill switch, a key when credentials are missing, and an empty circle when disconnected.
 
-Opening the menu rebuilds it from the current snapshot: state, VM id, uptime, commands executed, active PTY sessions, the kill switch, permission lines, **Import muse-auth credentials...**, **Connect**, **Disconnect**, **Launch at login**, and **Quit**.
+Opening the menu rebuilds it from the current snapshot: state, VM id, uptime, commands executed, active PTY sessions, the kill switch, permission lines, **Import muse-auth credentials...**, **Connect**, **Disconnect**, **Launch at login**, **Open Control Panel…**, **Open Setup / Onboarding…**, and **Quit**.
 
 ## Permissions
 
@@ -278,8 +310,11 @@ One command per invocation. An unknown flag, a second command, or `--dry-run` wi
 | `--import-auth <path>` | Import that muse-auth state file into the Keychain. |
 | `--install-launch-agent` | Write and bootstrap the login plist. Add `--dry-run` to print the plan only. |
 | `--uninstall-launch-agent` | Bootout and delete the login plist. Add `--dry-run` to print the plan only. |
-| `--run-daemon` | Headless connection loop, no menu. Exits 0 on SIGTERM or SIGINT after stopping the link and closing PTY sessions. |
+| `--run-daemon` | Headless connection loop, no menu. Exits 0 on SIGTERM or SIGINT after stopping the link and closing PTY sessions. A second signal is ignored. Exit is forced after 1.5 seconds. |
 | `--headless` | Stay running with no menu and no connection loop. |
+| `--show-onboarding` | Menu-bar app, and open Setup immediately. |
+| `--preview-ui <screen>` | Open one screen filled with synthetic demo data. No Keychain and no network. Screens: `onboarding-welcome`, `onboarding-auth`, `onboarding-permissions`, `onboarding-ready`, `dashboard`. An unknown screen exits 2. |
+| `--screenshot-out <path>` | With `--preview-ui`, write a 2x PNG (onboarding 1520×1120, dashboard 1640×1240) and exit 0. No window is left open. |
 
 ## Configuration
 

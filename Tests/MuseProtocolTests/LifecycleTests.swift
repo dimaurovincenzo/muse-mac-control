@@ -30,15 +30,39 @@ struct LifecycleTests {
             "reconnect",
         ])
     }
+
+    @Test func stopDetachesSleepAndNetworkSources() async {
+        let sleep = ScriptedSleep()
+        let network = ScriptedNetwork()
+        let link = MockLink()
+        let monitor = LifecycleMonitor(sleep: sleep, network: network, link: link)
+        await monitor.start()
+        await monitor.stop()
+        await sleep.emit(.wake)
+        await network.emit(NetworkPathSnapshot(satisfied: false, interfaces: ["en0"]))
+        let events = await link.events
+        #expect(events.isEmpty)
+        #expect(sleep.stopped)
+        #expect(network.stopped)
+    }
 }
 
 private final class ScriptedSleep: SleepWakeSource, @unchecked Sendable {
     private let lock = NSLock()
     private var handler: (@Sendable (SleepWakeEvent) async -> Void)?
+    private(set) var stopped = false
 
     func setHandler(_ handler: @escaping @Sendable (SleepWakeEvent) async -> Void) {
         lock.lock()
         self.handler = handler
+        stopped = false
+        lock.unlock()
+    }
+
+    func stop() {
+        lock.lock()
+        handler = nil
+        stopped = true
         lock.unlock()
     }
 
@@ -56,10 +80,19 @@ private final class ScriptedSleep: SleepWakeSource, @unchecked Sendable {
 private final class ScriptedNetwork: NetworkPathSource, @unchecked Sendable {
     private let lock = NSLock()
     private var handler: (@Sendable (NetworkPathSnapshot) async -> Void)?
+    private(set) var stopped = false
 
     func setHandler(_ handler: @escaping @Sendable (NetworkPathSnapshot) async -> Void) {
         lock.lock()
         self.handler = handler
+        stopped = false
+        lock.unlock()
+    }
+
+    func stop() {
+        lock.lock()
+        handler = nil
+        stopped = true
         lock.unlock()
     }
 

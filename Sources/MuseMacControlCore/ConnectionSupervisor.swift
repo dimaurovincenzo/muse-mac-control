@@ -97,8 +97,13 @@ public actor ConnectionSupervisor: LinkControlling {
     private let connector: TransportConnector
     private let counter: CommandCounter
     private let logger: RedactingLogger
+    public nonisolated let activity: ActivityLog
     private var session: LinkSession?
     private var generation = 0
+    private var connectGeneration = 0
+    private var connectTask: Task<Void, Never>?
+    private var activeConnect = 0
+    private var allowConnect = true
     private var vmID: String?
     private var connectedSince: Date?
     private var wantRunning = false
@@ -111,7 +116,8 @@ public actor ConnectionSupervisor: LinkControlling {
         cache: StatusCache = StatusCache(),
         connector: TransportConnector? = nil,
         counter: CommandCounter = CommandCounter(),
-        logger: RedactingLogger? = nil
+        logger: RedactingLogger? = nil,
+        activity: ActivityLog? = nil
     ) {
         self.store = store
         self.api = api
@@ -122,12 +128,106 @@ public actor ConnectionSupervisor: LinkControlling {
         }
         let log = logger ?? RedactingLogger(sink: StandardErrorLog(), secrets: { store.secretValues() })
         self.logger = log
+        self.activity = activity ?? ActivityLog(secrets: { store.secretValues() })
         self.refresher = TokenRefresher(store: store, api: api, logger: log)
     }
 
     public func status() -> ConnectionStatus { cache.current() }
 
     public func connect() async {
+        guard allowConnect else { return }
+        connectGeneration += 1
+        let generation = connectGeneration
+        connectTask?.cancel()
+        let task = Task { await self.performConnect(generation: generation) }
+        connectTask = task
+        activeConnect = generation
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if activeConnect == generation {
+            connectTask = nil
+        }
+    }
+
+    public func disconnect() async {
+        connectGeneration += 1
+        connectTask?.cancel()
+        connectTask = nil
+        wantRunning = false
+        suspended = false
+        offline = false
+        await stopSession()
+        publish(KillSwitch.shared.isActive() ? .killSwitchActive : .disconnected)
+    }
+
+    /// Blocks further connects and cancels an in-flight connect. Used before process exit.
+    public func stopConnecting() {
+        allowConnect = false
+        connectGeneration += 1
+        connectTask?.cancel()
+        connectTask = nil
+    }
+
+    /// Enabling the kill switch disconnects and, by default, closes open PTY sessions.
+    public func setKillSwitch(active: Bool, closeSessions: Bool = true) async {
+        KillSwitch.shared.setActive(active)
+        if active {
+            wantRunning = false
+            connectGeneration += 1
+            connectTask?.cancel()
+            connectTask = nil
+            await stopSession()
+            if closeSessions { closeAllTerminalSessions() }
+            publish(.killSwitchActive)
+        } else {
+            publish(.disconnected)
+        }
+    }
+
+    public func suspendForSleep() async {
+        suspended = true
+        wantRunning = false
+        connectGeneration += 1
+        connectTask?.cancel()
+        connectTask = nil
+        await stopSession()
+        publish(.disconnected)
+    }
+
+    public func markOffline() async {
+        offline = true
+        wantRunning = false
+        connectGeneration += 1
+        connectTask?.cancel()
+        connectTask = nil
+        await stopSession()
+        publish(.disconnected)
+    }
+
+    public func ensureFreshToken() async {
+        _ = await refresher.refreshIfStale()
+    }
+
+    public func reconnectWithBackoffReset() async {
+        guard allowConnect else { return }
+        suspended = false
+        offline = false
+        guard !KillSwitch.shared.isActive() else {
+            publish(.killSwitchActive)
+            return
+        }
+        await connect()
+    }
+
+    func recordCommandOutcome(name: String, ok: Bool) {
+        logCommand(name, ok: ok, logger: logger, activity: activity, secrets: store.secretValues())
+    }
+
+    private func performConnect(generation: Int) async {
+        guard generation == connectGeneration, !Task.isCancelled else { return }
         if KillSwitch.shared.isActive() {
             wantRunning = false
             publish(.killSwitchActive)
@@ -144,19 +244,24 @@ public actor ConnectionSupervisor: LinkControlling {
         suspended = false
         publish(.connecting)
         _ = await refresher.refreshIfStale()
+        guard generation == connectGeneration, !Task.isCancelled else { return }
         credentials = store.load() ?? credentials
         guard let access = credentials.accessToken, !access.isEmpty else {
             publish(.missingCredentials)
             return
         }
         var listed = await api.fetchVMs(accessToken: access)
+        guard generation == connectGeneration, !Task.isCancelled else { return }
         if listed.status == 401 {
             guard await refresher.refreshNow(), let rotated = store.load()?.accessToken else {
                 publish(.disconnected)
                 return
             }
+            guard generation == connectGeneration, !Task.isCancelled else { return }
             listed = await api.fetchVMs(accessToken: rotated)
+            guard generation == connectGeneration, !Task.isCancelled else { return }
         }
+        note(.info, category: "connection", "virtual machines: \(listed.value.count)")
         guard let vm = selectVM(listed.value, preferred: credentials.vmID) else {
             logger.info("no virtual machine available")
             publish(.disconnected)
@@ -166,61 +271,14 @@ public actor ConnectionSupervisor: LinkControlling {
         let token = vm.vmAuthToken
         let resolvedID = vm.vmID.isEmpty ? vm.vmName : vm.vmID
         vmID = resolvedID
+        guard generation == connectGeneration, !Task.isCancelled else { return }
         if let session {
             await session.updateConnection(vmID: resolvedID, authorizationToken: token)
+            guard generation == connectGeneration, !Task.isCancelled else { return }
             await session.reconnectNow()
             return
         }
         startSession(host: host, vmID: resolvedID, token: token, deviceID: deviceID)
-    }
-
-    public func disconnect() async {
-        wantRunning = false
-        suspended = false
-        offline = false
-        await stopSession()
-        publish(KillSwitch.shared.isActive() ? .killSwitchActive : .disconnected)
-    }
-
-    /// Enabling the kill switch disconnects and, by default, closes open PTY sessions.
-    public func setKillSwitch(active: Bool, closeSessions: Bool = true) async {
-        KillSwitch.shared.setActive(active)
-        if active {
-            wantRunning = false
-            await stopSession()
-            if closeSessions { closeAllTerminalSessions() }
-            publish(.killSwitchActive)
-        } else {
-            publish(.disconnected)
-        }
-    }
-
-    public func suspendForSleep() async {
-        suspended = true
-        wantRunning = false
-        await stopSession()
-        publish(.disconnected)
-    }
-
-    public func markOffline() async {
-        offline = true
-        wantRunning = false
-        await stopSession()
-        publish(.disconnected)
-    }
-
-    public func ensureFreshToken() async {
-        _ = await refresher.refreshIfStale()
-    }
-
-    public func reconnectWithBackoffReset() async {
-        suspended = false
-        offline = false
-        guard !KillSwitch.shared.isActive() else {
-            publish(.killSwitchActive)
-            return
-        }
-        await connect()
     }
 
     private func startSession(host: String, vmID: String, token: String, deviceID: String) {
@@ -236,9 +294,13 @@ public actor ConnectionSupervisor: LinkControlling {
             connector: connector
         )
         let counter = counter
+        let logger = logger
+        let activity = activity
+        let store = store
         let session = LinkSession(config: config) { command, params, timeout in
             let result = CommandRegistry.run(command: command, params: params, timeoutMS: timeout)
             if result.error != killSwitchError { counter.increment() }
+            logCommand(command, ok: result.ok, logger: logger, activity: activity, secrets: store.secretValues())
             return result.jsonObject()
         }
         self.session = session
@@ -267,18 +329,21 @@ public actor ConnectionSupervisor: LinkControlling {
         case .phase(.disconnected):
             break
         case .attempt(.authRejected):
+            note(.error, category: "connection", "authRejected")
             guard await refresher.refreshNow() else { return }
             guard generation == self.generation, let session else { return }
             guard let access = store.load()?.accessToken else { return }
             let listed = await api.fetchVMs(accessToken: access)
+            note(.info, category: "connection", "virtual machines: \(listed.value.count)")
             guard let vm = selectVM(listed.value, preferred: store.load()?.vmID) else { return }
             let resolved = vm.vmID.isEmpty ? vm.vmName : vm.vmID
             vmID = resolved
             await session.updateConnection(vmID: resolved, authorizationToken: vm.vmAuthToken)
             guard generation == self.generation else { return }
             await session.reconnectNow()
-        case .attempt:
-            break
+        case .attempt(let outcome):
+            if outcome == .unpaired { break }
+            note(.info, category: "connection", "attempt \(outcome.rawValue)")
         }
     }
 
@@ -288,7 +353,7 @@ public actor ConnectionSupervisor: LinkControlling {
         connectedSince = nil
         if outcome == .unpaired {
             wantRunning = false
-            logger.info("device unpaired")
+            note(.info, category: "connection", "unpaired")
         }
         if KillSwitch.shared.isActive() {
             publish(.killSwitchActive)
@@ -308,6 +373,7 @@ public actor ConnectionSupervisor: LinkControlling {
     }
 
     private func publish(_ state: ConnectionState) {
+        note(.info, category: "connection", "phase \(state.rawValue)")
         if state == .connected {
             if connectedSince == nil { connectedSince = Date() }
         } else {
@@ -322,6 +388,11 @@ public actor ConnectionSupervisor: LinkControlling {
                 activePTYSessions: activeTerminalSessionCount()
             )
         )
+    }
+
+    private func note(_ level: LogLevel, category: String, _ message: String) {
+        logger.write(level, "\(category): \(message)")
+        activity.append(level: level, category: category, message: message)
     }
 }
 

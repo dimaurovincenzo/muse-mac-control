@@ -17,10 +17,12 @@ public struct NetworkPathSnapshot: Sendable, Equatable {
 
 public protocol SleepWakeSource: Sendable {
     func setHandler(_ handler: @escaping @Sendable (SleepWakeEvent) async -> Void)
+    func stop()
 }
 
 public protocol NetworkPathSource: Sendable {
     func setHandler(_ handler: @escaping @Sendable (NetworkPathSnapshot) async -> Void)
+    func stop()
 }
 
 public protocol LinkControlling: Sendable {
@@ -54,6 +56,13 @@ public actor LifecycleMonitor {
         network.setHandler { [self] path in
             await self.handlePath(path)
         }
+    }
+
+    public func stop() {
+        guard started else { return }
+        started = false
+        sleep.stop()
+        network.stop()
     }
 
     private func handleSleep(_ event: SleepWakeEvent) async {

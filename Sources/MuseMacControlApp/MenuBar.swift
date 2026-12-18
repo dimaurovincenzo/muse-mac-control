@@ -10,6 +10,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let store: CredentialStore
     private let cache: StatusCache
     private var latest = ConnectionStatus(state: .disconnected)
+    var openControlPanelHandler: (@MainActor () -> Void)?
+    var openOnboardingHandler: (@MainActor () -> Void)?
 
     init(supervisor: ConnectionSupervisor, store: CredentialStore, cache: StatusCache) {
         self.supervisor = supervisor
@@ -97,6 +99,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let label = Bundle.main.bundleIdentifier ?? museMacControlBundleID
         login.state = LaunchAgentFiles.isInstalled(directory: launchAgentsDirectory(), label: label) ? .on : .off
         menu.addItem(login)
+        menu.addItem(.separator())
+        menu.addItem(item("Open Control Panel…", action: #selector(openControlPanel)))
+        menu.addItem(item("Open Setup / Onboarding…", action: #selector(openOnboarding)))
         menu.addItem(.separator())
         let quit = item("Quit MuseMacControl", action: #selector(quit))
         quit.keyEquivalent = "q"
@@ -188,6 +193,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func recheckPermissions() {
         if let menu = statusItem.menu { menuWillOpen(menu) }
     }
+
+    @objc private func openControlPanel() { openControlPanelHandler?() }
+    @objc private func openOnboarding() { openOnboardingHandler?() }
 
     @objc private func quit() {
         NSApp.terminate(nil)

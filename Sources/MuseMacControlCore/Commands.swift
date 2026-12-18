@@ -32,6 +32,8 @@ public struct CommandResult: Sendable, Equatable {
 }
 
 public enum CommandRegistry {
+    public static var capabilityCount: Int { specs().count }
+
     public static func specs() -> [String: JSONValue] {
         var commands: [String: JSONValue] = [
             "system.run": .object([

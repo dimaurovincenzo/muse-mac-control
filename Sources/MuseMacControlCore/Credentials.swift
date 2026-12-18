@@ -310,7 +310,23 @@ public func importAuthState(from url: URL, into store: CredentialStore) throws -
     return AuthImportReport(missing: missing)
 }
 
-public enum LogLevel: String, Sendable {
+public func saveMintedCredentials(
+    _ tokens: MintedDeviceTokens,
+    deviceID: String,
+    sdkToken: String,
+    savedAt: Date = Date(),
+    to store: CredentialStore
+) throws {
+    var current = store.load() ?? StoredCredentials()
+    current.accessToken = tokens.accessToken
+    current.refreshToken = tokens.refreshToken
+    current.deviceID = deviceID
+    current.sdkToken = sdkToken
+    current.accessTokenSavedAt = savedAt
+    try store.save(current)
+}
+
+public enum LogLevel: String, Sendable, Equatable {
     case debug
     case info
     case error

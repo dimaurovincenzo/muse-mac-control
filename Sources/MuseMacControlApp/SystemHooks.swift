@@ -33,6 +33,18 @@ final class WorkspaceSleepSource: SleepWakeSource, @unchecked Sendable {
         lock.unlock()
     }
 
+    func stop() {
+        lock.lock()
+        let tokens = tokens
+        self.tokens = []
+        handler = nil
+        lock.unlock()
+        let center = NSWorkspace.shared.notificationCenter
+        for token in tokens {
+            center.removeObserver(token)
+        }
+    }
+
     private func deliver(_ event: SleepWakeEvent) {
         lock.lock()
         let handler = handler
@@ -43,14 +55,17 @@ final class WorkspaceSleepSource: SleepWakeSource, @unchecked Sendable {
 }
 
 final class PathMonitorSource: NetworkPathSource, @unchecked Sendable {
-    private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "io.musemaccontrol.network")
     private let lock = NSLock()
     private var handler: (@Sendable (NetworkPathSnapshot) async -> Void)?
+    private var monitor: NWPathMonitor?
 
     func setHandler(_ handler: @escaping @Sendable (NetworkPathSnapshot) async -> Void) {
         lock.lock()
         self.handler = handler
+        monitor?.cancel()
+        let monitor = NWPathMonitor()
+        self.monitor = monitor
         lock.unlock()
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
@@ -65,6 +80,15 @@ final class PathMonitorSource: NetworkPathSource, @unchecked Sendable {
             Task { await handler(snapshot) }
         }
         monitor.start(queue: queue)
+    }
+
+    func stop() {
+        lock.lock()
+        let monitor = monitor
+        self.monitor = nil
+        handler = nil
+        lock.unlock()
+        monitor?.cancel()
     }
 }
 
