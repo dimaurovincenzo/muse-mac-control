@@ -1,0 +1,82 @@
+#!/bin/bash
+# Assemble dist/MuseMacControl.app from a SwiftPM release build and sign it.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+BUILD_CONFIG="${BUILD_CONFIG:-release}"
+APP_BUNDLE_ID="${APP_BUNDLE_ID:-io.musemaccontrol.app}"
+
+case "$APP_BUNDLE_ID" in
+  *[!A-Za-z0-9.-]*)
+    echo "APP_BUNDLE_ID may contain only letters, digits, dots, and hyphens" >&2
+    exit 1
+    ;;
+esac
+
+swift build -c "$BUILD_CONFIG"
+BIN_DIR="$(swift build -c "$BUILD_CONFIG" --show-bin-path)"
+BIN="$BIN_DIR/MuseMacControl"
+if [[ ! -x "$BIN" ]]; then
+  echo "missing executable: $BIN" >&2
+  exit 1
+fi
+
+APP="$ROOT/dist/MuseMacControl.app"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS"
+cp "$BIN" "$APP/Contents/MacOS/MuseMacControl"
+chmod +x "$APP/Contents/MacOS/MuseMacControl"
+
+cat > "$APP/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>MuseMacControl</string>
+  <key>CFBundleIdentifier</key>
+  <string>${APP_BUNDLE_ID}</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>MuseMacControl</string>
+  <key>CFBundleDisplayName</key>
+  <string>MuseMacControl</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.1.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+</dict>
+</plist>
+EOF
+
+if [[ -n "${APP_SIGN_IDENTITY:-}" ]]; then
+  IDENTITY="$APP_SIGN_IDENTITY"
+  echo "signing: configured identity"
+else
+  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:.*\)"/\1/p' | head -n 1 || true)"
+  if [[ -z "$IDENTITY" ]]; then
+    IDENTITY="-"
+    echo "signing: ad-hoc"
+  else
+    echo "signing: Apple Development identity"
+  fi
+fi
+
+codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
+codesign --verify --deep --strict "$APP"
+echo "verified: $APP"

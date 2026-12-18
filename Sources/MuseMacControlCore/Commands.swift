@@ -1,0 +1,94 @@
+import Foundation
+import MuseProtocol
+
+public let museMacControlVersion = museProtocolVersion
+public let maxCommandOutputBytes = 98_304
+
+public struct CommandResult: Sendable, Equatable {
+    public var ok: Bool
+    public var payload: [String: JSONValue]
+    public var error: String?
+
+    public init(ok: Bool, payload: [String: JSONValue], error: String?) {
+        self.ok = ok
+        self.payload = payload
+        self.error = error
+    }
+
+    public static func success(_ payload: [String: JSONValue]) -> CommandResult {
+        CommandResult(ok: true, payload: payload, error: nil)
+    }
+
+    public static func failure(_ message: String) -> CommandResult {
+        CommandResult(ok: false, payload: [:], error: message)
+    }
+
+    public func jsonObject() -> [String: JSONValue] {
+        if ok {
+            return ["ok": .bool(true), "payload": .object(payload)]
+        }
+        return ["ok": .bool(false), "error": .string(error ?? "command failed")]
+    }
+}
+
+public enum CommandRegistry {
+    public static func specs() -> [String: JSONValue] {
+        [
+            "system.run": .object([
+                "description": .string(
+                    "Run a shell command on this Mac and return stdout, stderr and exit code. Output over 96 KiB per stream is truncated."
+                ),
+                "required": .object([
+                    "command": .object([
+                        "type": .string("string"),
+                        "description": .string("Shell command line to run."),
+                    ]),
+                ]),
+                "optional": .object([
+                    "cwd": .object([
+                        "type": .string("string"),
+                        "description": .string("Working directory. Default: the current user's home."),
+                    ]),
+                    "timeout_ms": .object([
+                        "type": .string("integer"),
+                        "description": .string("Kill the command after this long. Default 120000, max 600000."),
+                    ]),
+                ]),
+                "timeout_ms": .int(605_000),
+            ]),
+            "device.health": .object([
+                "description": .string("Device status: uptime, load, CPU, memory, disk, and software version."),
+                "required": .object([:]),
+                "optional": .object([:]),
+            ]),
+        ]
+    }
+
+    public static func run(command: String, params: [String: JSONValue], timeoutMS: Int?) -> CommandResult {
+        switch command {
+        case "system.run":
+            return systemRun(params: params, timeoutMS: timeoutMS)
+        case "device.health":
+            return .success(deviceHealth())
+        default:
+            return .failure("unsupported command: \(command)")
+        }
+    }
+}
+
+public func macDeviceDescription(
+    nodeID: String,
+    displayName: String,
+    version: String = museMacControlVersion
+) -> DeviceDescription {
+    DeviceDescription(
+        nodeID: nodeID,
+        displayName: displayName,
+        version: version,
+        platform: "macos",
+        deviceFamily: "mac",
+        modelID: hardwareModel(),
+        isWakeupSupported: false,
+        commandsV2: CommandRegistry.specs()
+    )
+}
