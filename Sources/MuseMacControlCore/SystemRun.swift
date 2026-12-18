@@ -90,12 +90,10 @@ private func spawnBash(command: String, cwd: String, environment: [String], time
     defer { posix_spawnattr_destroy(&attr) }
     guard posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID)) == 0 else { throw SpawnError(errno) }
 
-    let chdirResult: Int32
-    if #available(macOS 26, *) {
-        chdirResult = posix_spawn_file_actions_addchdir(&actions, cwd)
-    } else {
-        chdirResult = posix_spawn_file_actions_addchdir_np(&actions, cwd)
-    }
+    // `_np` is declared on the macOS 14/15 SDK. The unsuffixed symbol is not,
+    // and `#available` still type-checks both branches. Bind `_np` directly so
+    // newer SDKs do not warn about the header deprecation.
+    let chdirResult = cwd.withCString { spawnFileActionsAddChdir(&actions, $0) }
     guard chdirResult == 0 else { throw SpawnError(chdirResult) }
     guard posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) == 0 else {
         throw SpawnError(errno)
@@ -207,6 +205,12 @@ private final class LockedCapture: @unchecked Sendable {
         set { lock.lock(); storedStderr = newValue; lock.unlock() }
     }
 }
+
+@_silgen_name("posix_spawn_file_actions_addchdir_np")
+private func spawnFileActionsAddChdir(
+    _ actions: UnsafeMutablePointer<posix_spawn_file_actions_t?>,
+    _ path: UnsafePointer<CChar>
+) -> Int32
 
 private struct SpawnError: LocalizedError {
     var code: Int32
