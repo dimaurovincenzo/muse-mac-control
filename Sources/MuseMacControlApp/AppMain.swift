@@ -79,16 +79,8 @@ enum MuseMacControlMain {
     private static func runDaemon() {
         KillSwitch.shared.use(UserDefaultsKillSwitchStore())
         let runtime = AppRuntime()
-        let gate = ShutdownGate()
-        installTerminationSignals {
-            guard gate.begin() else { return }
-            Task.detached {
-                RedactingLogger(sink: StandardErrorLog()).info("shutting down")
-                _ = await finishShutdown(timeout: .milliseconds(1500)) {
-                    await runtime.shutdown()
-                }
-                Darwin.exit(0)
-            }
+        installProcessShutdown(gate: ShutdownGate()) {
+            await runtime.shutdown()
         }
         Task {
             await runtime.monitor.start()
@@ -149,6 +141,7 @@ final class AppRuntime: @unchecked Sendable {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var runtime: AppRuntime?
+    private let shutdownGate = ShutdownGate()
     private var menu: MenuBarController?
     private var onboarding: OnboardingWindowController?
     private var dashboard: DashboardWindowController?
@@ -161,6 +154,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.openControlPanelHandler = { [weak self] in self?.openDashboard() }
         menu.openOnboardingHandler = { [weak self] in self?.openOnboarding() }
         self.menu = menu
+        installProcessShutdown(gate: shutdownGate) {
+            await runtime.shutdown()
+        }
         Task {
             await runtime.monitor.start()
             await runtime.supervisor.connect()
@@ -174,22 +170,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) {
             openOnboarding()
         }
-        installTerminationSignals {
-            Task { @MainActor in
-                NSApp.terminate(nil)
-            }
-        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // The signal path already owns shutdown and exits on its own.
+        // Waiting here would block the main thread while that work runs.
+        guard shutdownGate.begin() else { return }
         let runtime = runtime
         let group = DispatchGroup()
         group.enter()
         Task.detached {
-            await runtime?.shutdown()
+            _ = await runBoundedShutdown {
+                await runtime?.shutdown()
+            }
             group.leave()
         }
-        _ = group.wait(timeout: .now() + 2)
+        _ = group.wait(timeout: .now() + 1.5)
     }
 
     private func openOnboarding() {
@@ -219,6 +215,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await runtime.supervisor.connect() }
         openDashboard()
         onboarding?.close()
+    }
+}
+
+private func installProcessShutdown(
+    gate: ShutdownGate,
+    operation: @escaping @Sendable () async -> Void
+) {
+    installTerminationSignals {
+        Task.detached {
+            guard await beginProcessShutdown(gate: gate, operation: operation) != nil else { return }
+            Darwin.exit(0)
+        }
     }
 }
 

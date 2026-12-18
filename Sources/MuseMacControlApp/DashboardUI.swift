@@ -54,10 +54,10 @@ final class DashboardModel: ObservableObject {
     }
 
     init(runtime: AppRuntime, openSetup: @escaping @MainActor () -> Void) {
-        live = LiveDashboard(runtime: runtime, openSetup: openSetup, deviceName: Self.localDeviceName())
+        live = LiveDashboard(runtime: runtime, openSetup: openSetup, deviceName: localMachineName())
         content = DashboardContent(
             state: .disconnected,
-            deviceName: Self.localDeviceName(),
+            deviceName: localMachineName(),
             killSwitch: false,
             uptime: "00:00",
             commands: 0,
@@ -171,12 +171,6 @@ final class DashboardModel: ObservableObject {
         guard let live else { return }
         live.runtime.activity.clear()
         refresh()
-    }
-
-    private static func localDeviceName() -> String {
-        let name = Host.current().localizedName ?? ""
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Mac" : trimmed
     }
 }
 

@@ -1,11 +1,35 @@
 import Darwin
 import Foundation
 import MuseProtocol
+import SystemConfiguration
+
+/// Local computer name. Dynamic store, then local host name, then gethostname(2).
+/// Empty results are skipped. This path does not resolve DNS.
+public func localMachineName() -> String {
+    if let name = dynamicStoreString(SCDynamicStoreCopyComputerName(nil, nil)) { return name }
+    if let name = dynamicStoreString(SCDynamicStoreCopyLocalHostName(nil)) { return name }
+    if let name = posixHostName() { return name }
+    return "Mac"
+}
+
+private func dynamicStoreString(_ value: CFString?) -> String? {
+    guard let value else { return nil }
+    let trimmed = (value as String).trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
+}
+
+private func posixHostName() -> String? {
+    var buffer = [CChar](repeating: 0, count: 256)
+    guard gethostname(&buffer, buffer.count) == 0 else { return nil }
+    let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+    let trimmed = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
+}
 
 public func deviceHealth(version: String = museMacControlVersion) -> [String: JSONValue] {
     var health: [String: JSONValue] = [
         "version": .string(version),
-        "hostname": .string(ProcessInfo.processInfo.hostName),
+        "hostname": .string(localMachineName()),
     ]
     if let uptime = systemUptime() {
         health["uptime_s"] = .int(uptime)

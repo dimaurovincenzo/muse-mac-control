@@ -60,3 +60,27 @@ private final class ShutdownTasks: @unchecked Sendable {
     var work: Task<Void, Never>?
     var sleeper: Task<Void, Never>?
 }
+
+/// Logs `shutting down`, runs `operation`, and returns 0 even if `operation` exceeds `timeout`.
+public func runBoundedShutdown(
+    timeout: Duration = .milliseconds(1500),
+    log: (@Sendable (String) -> Void)? = nil,
+    operation: @escaping @Sendable () async -> Void
+) async -> Int32 {
+    let log = log ?? { message in
+        RedactingLogger(sink: StandardErrorLog()).info(message)
+    }
+    log("shutting down")
+    return await finishShutdown(timeout: timeout, operation: operation)
+}
+
+/// First caller runs `runBoundedShutdown`. Later callers return nil and do not run `operation`.
+public func beginProcessShutdown(
+    gate: ShutdownGate,
+    timeout: Duration = .milliseconds(1500),
+    log: (@Sendable (String) -> Void)? = nil,
+    operation: @escaping @Sendable () async -> Void
+) async -> Int32? {
+    guard gate.begin() else { return nil }
+    return await runBoundedShutdown(timeout: timeout, log: log, operation: operation)
+}

@@ -86,12 +86,11 @@ struct Phase6Tests {
         await supervisor.connect()
         #expect(supervisor.activity.snapshot().contains { $0.message.contains("phase missingCredentials") })
 
-        KillSwitch.shared.use(MemoryKillSwitchStore(active: true))
-        defer { KillSwitch.shared.use(MemoryKillSwitchStore(active: false)) }
         let blocked = ConnectionSupervisor(
             store: CredentialStore(backend: InMemoryCredentialBackend()),
             api: FixedVMAPI(vms: []),
-            logger: RedactingLogger(sink: CaptureLog())
+            logger: RedactingLogger(sink: CaptureLog()),
+            killSwitchActive: { true }
         )
         await blocked.connect()
         #expect(blocked.activity.snapshot().contains { $0.message.contains("phase killSwitchActive") })

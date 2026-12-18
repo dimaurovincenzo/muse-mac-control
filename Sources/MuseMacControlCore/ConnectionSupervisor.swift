@@ -109,6 +109,7 @@ public actor ConnectionSupervisor: LinkControlling {
     private var wantRunning = false
     private var offline = false
     private var suspended = false
+    private let killSwitchActive: @Sendable () -> Bool
 
     public init(
         store: CredentialStore,
@@ -117,7 +118,8 @@ public actor ConnectionSupervisor: LinkControlling {
         connector: TransportConnector? = nil,
         counter: CommandCounter = CommandCounter(),
         logger: RedactingLogger? = nil,
-        activity: ActivityLog? = nil
+        activity: ActivityLog? = nil,
+        killSwitchActive: @escaping @Sendable () -> Bool = { KillSwitch.shared.isActive() }
     ) {
         self.store = store
         self.api = api
@@ -130,6 +132,7 @@ public actor ConnectionSupervisor: LinkControlling {
         self.logger = log
         self.activity = activity ?? ActivityLog(secrets: { store.secretValues() })
         self.refresher = TokenRefresher(store: store, api: api, logger: log)
+        self.killSwitchActive = killSwitchActive
     }
 
     public func status() -> ConnectionStatus { cache.current() }
@@ -160,7 +163,7 @@ public actor ConnectionSupervisor: LinkControlling {
         suspended = false
         offline = false
         await stopSession()
-        publish(KillSwitch.shared.isActive() ? .killSwitchActive : .disconnected)
+        publish(killSwitchActive() ? .killSwitchActive : .disconnected)
     }
 
     /// Blocks further connects and cancels an in-flight connect. Used before process exit.
@@ -215,7 +218,7 @@ public actor ConnectionSupervisor: LinkControlling {
         guard allowConnect else { return }
         suspended = false
         offline = false
-        guard !KillSwitch.shared.isActive() else {
+        guard !killSwitchActive() else {
             publish(.killSwitchActive)
             return
         }
@@ -228,7 +231,7 @@ public actor ConnectionSupervisor: LinkControlling {
 
     private func performConnect(generation: Int) async {
         guard generation == connectGeneration, !Task.isCancelled else { return }
-        if KillSwitch.shared.isActive() {
+        if killSwitchActive() {
             wantRunning = false
             publish(.killSwitchActive)
             return
@@ -284,8 +287,7 @@ public actor ConnectionSupervisor: LinkControlling {
     private func startSession(host: String, vmID: String, token: String, deviceID: String) {
         generation += 1
         let generation = generation
-        let name = ProcessInfo.processInfo.hostName
-        let description = macDeviceDescription(nodeID: deviceID, displayName: name.isEmpty ? "Mac" : name)
+        let description = macDeviceDescription(nodeID: deviceID, displayName: localMachineName())
         let config = LinkSessionConfig(
             noiseHost: host,
             vmID: vmID,
@@ -355,7 +357,7 @@ public actor ConnectionSupervisor: LinkControlling {
             wantRunning = false
             note(.info, category: "connection", "unpaired")
         }
-        if KillSwitch.shared.isActive() {
+        if killSwitchActive() {
             publish(.killSwitchActive)
         } else if store.load()?.hasDeviceTokens != true {
             publish(.missingCredentials)

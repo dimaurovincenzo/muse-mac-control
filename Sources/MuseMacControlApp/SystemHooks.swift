@@ -102,8 +102,9 @@ private final class SignalSourceBox: @unchecked Sendable {
 func installTerminationSignals(_ body: @escaping @Sendable () -> Void) {
     signal(SIGTERM, SIG_IGN)
     signal(SIGINT, SIG_IGN)
-    let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-    let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    let queue = DispatchQueue(label: "io.musemaccontrol.signals")
+    let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: queue)
+    let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: queue)
     term.setEventHandler(handler: body)
     interrupt.setEventHandler(handler: body)
     term.resume()
