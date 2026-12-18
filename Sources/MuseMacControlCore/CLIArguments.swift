@@ -21,7 +21,7 @@ public enum CLICommand: Sendable, Equatable {
     case installLaunchAgent(dryRun: Bool)
     case uninstallLaunchAgent(dryRun: Bool)
     case showOnboarding
-    case preview(PreviewScreen, screenshot: String?)
+    case preview(PreviewScreen, screenshot: String?, language: PreviewLanguage?)
     case sendImage(path: String, message: String?)
 }
 
@@ -34,6 +34,7 @@ public func parseCLI(_ arguments: [String]) -> Result<CLICommand, CLIParseError>
     var dryRun = false
     var command: CLICommand?
     var screenshot: String?
+    var previewLanguage: PreviewLanguage?
     var message: String?
     var index = 0
     while index < arguments.count {
@@ -82,11 +83,16 @@ public func parseCLI(_ arguments: [String]) -> Result<CLICommand, CLIParseError>
             guard index < arguments.count, !arguments[index].hasPrefix("-") else { return .failure(.usage) }
             let name = arguments[index]
             guard let screen = PreviewScreen(rawValue: name) else { return .failure(.invalidPreview(name)) }
-            command = .preview(screen, screenshot: nil)
+            command = .preview(screen, screenshot: nil, language: nil)
         case "--screenshot-out":
             index += 1
             guard index < arguments.count, !arguments[index].hasPrefix("-") else { return .failure(.usage) }
             screenshot = arguments[index]
+        case "--preview-language":
+            index += 1
+            guard index < arguments.count, !arguments[index].hasPrefix("-") else { return .failure(.usage) }
+            guard let language = PreviewLanguage(rawValue: arguments[index]) else { return .failure(.usage) }
+            previewLanguage = language
         case "--send-image":
             if command != nil { return .failure(.usage) }
             index += 1
@@ -111,9 +117,9 @@ public func parseCLI(_ arguments: [String]) -> Result<CLICommand, CLIParseError>
             return .failure(.usage)
         }
     }
-    if let screenshot {
-        guard case .preview(let screen, _) = command else { return .failure(.usage) }
-        return .success(.preview(screen, screenshot: screenshot))
+    if screenshot != nil || previewLanguage != nil {
+        guard case .preview(let screen, _, _) = command else { return .failure(.usage) }
+        return .success(.preview(screen, screenshot: screenshot, language: previewLanguage))
     }
     if let message {
         guard case .sendImage(let path, _) = command else { return .failure(.usage) }
@@ -134,7 +140,7 @@ public func cliUsage() -> String {
       MuseMacControl --run-daemon
       MuseMacControl --headless
       MuseMacControl --show-onboarding
-      MuseMacControl --preview-ui <screen> [--screenshot-out <path>]
+      MuseMacControl --preview-ui <screen> [--screenshot-out <path>] [--preview-language en|it|system]
       MuseMacControl --send-image <path> [--message <text>]
 
     --version              Print the version and exit.
@@ -153,6 +159,8 @@ public func cliUsage() -> String {
                            onboarding-ready, dashboard.
     --screenshot-out <path>
                            With --preview-ui, write a 2x PNG of that screen and exit.
+    --preview-language en|it|system
+                           With --preview-ui, render that screen in English, Italian, or the current language.
     --send-image <path>    Post a JPEG, PNG, GIF, or WebP file to Muse chat and exit.
                            Uses Keychain credentials. --message adds optional chat text.
     --help                 Print this text.

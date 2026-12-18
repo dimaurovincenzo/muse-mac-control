@@ -25,25 +25,26 @@ struct ActivityLineModel: Equatable, Identifiable {
 }
 
 func permissionCards(from snapshot: PermissionSnapshot) -> [PermissionCardModel] {
-    [
+    let loc = AppLocalization.shared
+    return [
         PermissionCardModel(
             id: "screen",
-            title: "Screen Recording",
-            detail: "Required for visual control",
-            pill: snapshot.screenRecording ? "Granted" : "Action Needed",
+            title: loc.string(.screenRecording),
+            detail: loc.string(.requiredVisual),
+            pill: snapshot.screenRecording ? loc.string(.granted) : loc.string(.actionNeeded),
             tone: snapshot.screenRecording ? .good : .warn
         ),
         PermissionCardModel(
             id: "accessibility",
-            title: "Accessibility",
-            detail: "Required for input and UI inspection",
-            pill: snapshot.accessibility ? "Granted" : "Action Needed",
+            title: loc.string(.accessibility),
+            detail: loc.string(.requiredInput),
+            pill: snapshot.accessibility ? loc.string(.granted) : loc.string(.actionNeeded),
             tone: snapshot.accessibility ? .good : .warn
         ),
         PermissionCardModel(
             id: "automation",
-            title: "Automation",
-            detail: "Optional. Requested on demand by macOS",
+            title: loc.string(.automation),
+            detail: loc.string(.optionalAutomation),
             pill: automationPill(snapshot.automation),
             tone: automationTone(snapshot.automation)
         ),
@@ -51,10 +52,11 @@ func permissionCards(from snapshot: PermissionSnapshot) -> [PermissionCardModel]
 }
 
 func automationPill(_ state: AutomationPermissionState) -> String {
+    let loc = AppLocalization.shared
     switch state {
-    case .granted: return "Granted"
-    case .missing: return "Action Needed"
-    case .unknown: return "On Demand"
+    case .granted: return loc.string(.granted)
+    case .missing: return loc.string(.actionNeeded)
+    case .unknown: return loc.string(.onDemand)
     }
 }
 
@@ -66,14 +68,16 @@ func automationTone(_ state: AutomationPermissionState) -> PillTone {
     }
 }
 
-func connectionTitle(_ state: ConnectionState) -> String {
+func connectionTitle(_ state: ConnectionState, killSwitch: Bool = false) -> String {
+    let loc = AppLocalization.shared
+    if killSwitch || state == .killSwitchActive { return loc.string(.paused) }
     switch state {
-    case .connected: return "Connected"
-    case .connecting: return "Connecting"
-    case .reconnecting: return "Reconnecting"
-    case .disconnected: return "Disconnected"
-    case .killSwitchActive: return "Kill Switch"
-    case .missingCredentials: return "Credentials Missing"
+    case .connected: return loc.string(.connected)
+    case .connecting: return loc.string(.connecting)
+    case .reconnecting: return loc.string(.reconnecting)
+    case .disconnected: return loc.string(.disconnected)
+    case .killSwitchActive: return loc.string(.paused)
+    case .missingCredentials: return loc.string(.credentialsMissingBadge)
     }
 }
 

@@ -60,7 +60,8 @@ enum MuseMacControlMain {
             case .showOnboarding:
                 GUILaunch.openOnboarding = true
                 launchGUI()
-            case .preview(let screen, let screenshot):
+            case .preview(let screen, let screenshot, let language):
+                AppLocalization.shared.applyPreviewLanguage(language)
                 runPreview(screen: screen, screenshotPath: screenshot)
             case .sendImage(let path, let message):
                 exit(sendImageCLIBlocking(path: path, message: message, store: liveStore()))

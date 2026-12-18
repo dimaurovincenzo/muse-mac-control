@@ -182,11 +182,11 @@ struct Phase6Tests {
 
     @Test func cliParsesOnboardingPreviewAndRejectsUnknownScreens() {
         #expect(parseCLI(["--show-onboarding"]) == .success(.showOnboarding))
-        #expect(parseCLI(["--preview-ui", "dashboard"]) == .success(.preview(.dashboard, screenshot: nil)))
+        #expect(parseCLI(["--preview-ui", "dashboard"]) == .success(.preview(.dashboard, screenshot: nil, language: nil)))
         #expect(parseCLI(["--preview-ui", "onboarding-welcome", "--screenshot-out", "docs/screenshots/onboarding-welcome.png"])
-            == .success(.preview(.onboardingWelcome, screenshot: "docs/screenshots/onboarding-welcome.png")))
+            == .success(.preview(.onboardingWelcome, screenshot: "docs/screenshots/onboarding-welcome.png", language: nil)))
         #expect(parseCLI(["--screenshot-out", "docs/screenshots/dashboard.png", "--preview-ui", "dashboard"])
-            == .success(.preview(.dashboard, screenshot: "docs/screenshots/dashboard.png")))
+            == .success(.preview(.dashboard, screenshot: "docs/screenshots/dashboard.png", language: nil)))
         #expect(parseCLI(["--preview-ui", "nope"]) == .failure(.invalidPreview("nope")))
         #expect(parseCLI(["--screenshot-out", "out.png"]) == .failure(.usage))
         #expect(parseCLI(["--preview-ui"]) == .failure(.usage))

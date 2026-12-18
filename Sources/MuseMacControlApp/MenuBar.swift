@@ -10,6 +10,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let store: CredentialStore
     private let cache: StatusCache
     private var latest = ConnectionStatus(state: .disconnected)
+    private var languageObserver: NSObjectProtocol?
     var openControlPanelHandler: (@MainActor () -> Void)?
     var openOnboardingHandler: (@MainActor () -> Void)?
 
@@ -29,6 +30,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self?.apply(status)
             }
         }
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: AppLocalization.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.apply(self.latest)
+                if let menu = self.statusItem.menu { self.rebuild(menu) }
+            }
+        }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -39,24 +51,25 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func apply(_ status: ConnectionStatus) {
         latest = status
+        let loc = AppLocalization.shared
         let symbol: String
         let label: String
         switch status.state {
         case .connected:
             symbol = "checkmark.circle"
-            label = "Connected"
+            label = loc.string(.connected)
         case .connecting, .reconnecting:
             symbol = "arrow.triangle.2.circlepath"
-            label = status.state == .connecting ? "Connecting" : "Reconnecting"
+            label = status.state == .connecting ? loc.string(.connecting) : loc.string(.reconnecting)
         case .killSwitchActive:
             symbol = "hand.raised"
-            label = "Kill switch"
+            label = loc.string(.paused)
         case .missingCredentials:
             symbol = "key"
-            label = "Credentials missing"
+            label = loc.string(.credentialsMissingBadge)
         case .disconnected:
             symbol = "circle"
-            label = "Disconnected"
+            label = loc.string(.disconnected)
         }
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         image?.isTemplate = true
@@ -67,45 +80,69 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func rebuild(_ menu: NSMenu) {
         menu.removeAllItems()
         let status = latest
-        menu.addItem(disabled("State: \(title(status.state))"))
-        menu.addItem(disabled("VM: \(status.vmID ?? "none")"))
-        menu.addItem(disabled("Uptime: \(uptimeText(status))"))
-        menu.addItem(disabled("Commands: \(status.commandsExecuted)"))
-        menu.addItem(disabled("PTY sessions: \(status.activePTYSessions)"))
+        let loc = AppLocalization.shared
+        menu.addItem(disabled("\(loc.string(.state)): \(title(status.state))"))
+        menu.addItem(disabled("\(loc.string(.vm)): \(status.vmID ?? loc.string(.none))"))
+        menu.addItem(disabled("\(loc.string(.uptime)): \(uptimeText(status))"))
+        menu.addItem(disabled("\(loc.string(.commands)): \(status.commandsExecuted)"))
+        menu.addItem(disabled("\(loc.string(.ptySessions)): \(status.activePTYSessions)"))
         menu.addItem(.separator())
 
-        let kill = item("Kill Switch", action: #selector(toggleKillSwitch))
+        let kill = item(loc.string(.killSwitch), action: #selector(toggleKillSwitch))
         kill.state = KillSwitch.shared.isActive() ? .on : .off
         menu.addItem(kill)
+        let pauseTitle = KillSwitch.shared.isActive() ? loc.string(.resume) : loc.string(.pause)
+        menu.addItem(item(pauseTitle, action: #selector(toggleKillSwitch)))
         menu.addItem(.separator())
 
-        menu.addItem(disabled("Permissions"))
+        menu.addItem(disabled(loc.string(.permissions)))
         let permissions = currentPermissions()
-        menu.addItem(disabled("Screen Recording: \(permissions.screenRecording ? "granted" : "missing")"))
-        menu.addItem(disabled("Accessibility: \(permissions.accessibility ? "granted" : "missing")"))
-        menu.addItem(disabled("Automation: \(permissions.automation.rawValue)"))
-        menu.addItem(item("Open Screen Recording Settings", action: #selector(openScreenRecording)))
-        menu.addItem(item("Open Accessibility Settings", action: #selector(openAccessibility)))
-        menu.addItem(item("Open Automation Settings", action: #selector(openAutomation)))
-        menu.addItem(item("Recheck permissions", action: #selector(recheckPermissions)))
+        menu.addItem(disabled("\(loc.string(.screenRecording)): \(permissions.screenRecording ? loc.string(.granted) : loc.string(.missing))"))
+        menu.addItem(disabled("\(loc.string(.accessibility)): \(permissions.accessibility ? loc.string(.granted) : loc.string(.missing))"))
+        menu.addItem(disabled("\(loc.string(.automation)): \(automationMenuValue(permissions.automation))"))
+        menu.addItem(item(loc.string(.openScreenRecordingSettings), action: #selector(openScreenRecording)))
+        menu.addItem(item(loc.string(.openAccessibilitySettings), action: #selector(openAccessibility)))
+        menu.addItem(item(loc.string(.openAutomationSettings), action: #selector(openAutomation)))
+        menu.addItem(item(loc.string(.recheckPermissions), action: #selector(recheckPermissions)))
         menu.addItem(.separator())
 
-        menu.addItem(item("Import muse-auth credentials...", action: #selector(importCredentials)))
-        menu.addItem(item("Connect", action: #selector(connect)))
-        menu.addItem(item("Disconnect", action: #selector(disconnect)))
+        menu.addItem(item(loc.string(.importCredentials), action: #selector(importCredentials)))
+        menu.addItem(item(loc.string(.connect), action: #selector(connect)))
+        menu.addItem(item(loc.string(.disconnect), action: #selector(disconnect)))
         menu.addItem(.separator())
 
-        let login = item("Launch at login", action: #selector(toggleLaunchAtLogin))
+        let login = item(loc.string(.launchAtLogin), action: #selector(toggleLaunchAtLogin))
         let label = Bundle.main.bundleIdentifier ?? museMacControlBundleID
         login.state = LaunchAgentFiles.isInstalled(directory: launchAgentsDirectory(), label: label) ? .on : .off
         menu.addItem(login)
         menu.addItem(.separator())
-        menu.addItem(item("Open Control Panel…", action: #selector(openControlPanel)))
-        menu.addItem(item("Open Setup / Onboarding…", action: #selector(openOnboarding)))
+        menu.addItem(item(loc.string(.openControlPanel), action: #selector(openControlPanel)))
+        menu.addItem(item(loc.string(.openSetupMenu), action: #selector(openOnboarding)))
+        menu.addItem(languageMenu())
         menu.addItem(.separator())
-        let quit = item("Quit MuseMacControl", action: #selector(quit))
+        let quit = item(loc.string(.quit), action: #selector(quit))
         quit.keyEquivalent = "q"
         menu.addItem(quit)
+    }
+
+    private func languageMenu() -> NSMenuItem {
+        let loc = AppLocalization.shared
+        let root = NSMenuItem(title: loc.string(.language), action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        let current = loc.language
+        submenu.addItem(languageItem(loc.string(.languageSystem), language: .system, current: current))
+        submenu.addItem(languageItem(loc.string(.languageEnglish), language: .english, current: current))
+        submenu.addItem(languageItem(loc.string(.languageItalian), language: .italian, current: current))
+        root.submenu = submenu
+        return root
+    }
+
+    private func languageItem(_ title: String, language: AppLanguage, current: AppLanguage) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(selectLanguage(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = language.rawValue
+        item.state = current == language ? .on : .off
+        return item
     }
 
     private func item(_ title: String, action: Selector) -> NSMenuItem {
@@ -122,13 +159,23 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func title(_ state: ConnectionState) -> String {
+        let loc = AppLocalization.shared
         switch state {
-        case .disconnected: return "disconnected"
-        case .connecting: return "connecting"
-        case .connected: return "connected"
-        case .reconnecting: return "reconnecting"
-        case .killSwitchActive: return "kill switch active"
-        case .missingCredentials: return "missing credentials"
+        case .disconnected: return loc.string(.disconnected)
+        case .connecting: return loc.string(.connecting)
+        case .connected: return loc.string(.connected)
+        case .reconnecting: return loc.string(.reconnecting)
+        case .killSwitchActive: return loc.string(.paused)
+        case .missingCredentials: return loc.string(.credentialsMissingBadge)
+        }
+    }
+
+    private func automationMenuValue(_ state: AutomationPermissionState) -> String {
+        let loc = AppLocalization.shared
+        switch state {
+        case .granted: return loc.string(.granted)
+        case .missing: return loc.string(.missing)
+        case .unknown: return loc.string(.onDemand)
         }
     }
 
@@ -152,20 +199,27 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         Task { await supervisor.disconnect() }
     }
 
+    @objc private func selectLanguage(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let language = AppLanguage(rawValue: raw) else { return }
+        AppLocalization.shared.setLanguage(language)
+        LocalizationController.shared.set(language)
+    }
+
     @objc private func importCredentials() {
+        let loc = AppLocalization.shared
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.message = "Choose a muse-auth state JSON file"
+        panel.message = loc.string(.chooseJSON)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let store = store
         Task.detached {
             do {
                 let report = try importAuthState(from: url, into: store)
-                await MainActor.run { self.alert("Credentials", report.description) }
+                await MainActor.run { self.alert(AppLocalization.shared.string(.credentials), report.description) }
             } catch {
-                await MainActor.run { self.alert("Import failed", String(describing: error)) }
+                await MainActor.run { self.alert(AppLocalization.shared.string(.importFailed), String(describing: error)) }
             }
         }
     }
@@ -181,7 +235,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                     try installLaunchAgent(dryRun: false)
                 }
             } catch {
-                await MainActor.run { self.alert("Launch at login", String(describing: error)) }
+                await MainActor.run { self.alert(AppLocalization.shared.string(.launchAtLogin), String(describing: error)) }
             }
         }
     }
@@ -210,7 +264,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = body
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: AppLocalization.shared.string(.ok))
         alert.runModal()
     }
 }

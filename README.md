@@ -21,6 +21,8 @@ The default bundle identifier is `io.musemaccontrol.app`. Override it with `APP_
 
 The menu-bar app opens Setup when the Keychain has no device token, or when Screen Recording or Accessibility is missing. **Open Setup / Onboarding…** and **Open Control Panel…** are always in the menu. `--show-onboarding` opens Setup on launch.
 
+The interface is bilingual. **Language** in the menu, and the Auto / EN / IT control in Setup and the control panel, switch English and Italian immediately. **Auto** follows `Locale.preferredLanguages` and uses Italian when the first language starts with `it`. The choice is stored in `UserDefaults` under `io.musemaccontrol.language`. The assembled app ships `Contents/Resources/AppIcon.icns` and declares `CFBundleIconFile` = `AppIcon`.
+
 ```mermaid
 flowchart LR
     Welcome["Welcome and local security"] --> SignIn["Muse sign-in"]
@@ -33,7 +35,7 @@ Sign-in is native: email or phone, optional region, one-time code, then account 
 
 The control panel is the daily surface: connection pill, kill switch, uptime, command count, PTY sessions, the 23 exposed commands, permission status, connect and disconnect, launch at login, and a redacted activity log.
 
-The pictures below are rendered from synthetic demo data. They do not come from a Keychain, a network call, or a real machine name.
+The pictures below are rendered from synthetic demo data in English. The same screens in Italian are `docs/screenshots/*-it.png`. They do not come from a Keychain, a network call, or a real machine name.
 
 ![Welcome](docs/screenshots/onboarding-welcome.png)
 
@@ -77,7 +79,7 @@ The menu item **Kill Switch** and `UserDefaults` key `killSwitchActive` share on
 
 `LSUIElement` is true and the process uses the accessory activation policy, so there is no Dock icon. The status item uses template SF Symbols: checkmark when connected, a circular arrow while connecting or reconnecting, a raised hand for the kill switch, a key when credentials are missing, and an empty circle when disconnected.
 
-Opening the menu rebuilds it from the current snapshot: state, VM id, uptime, commands executed, active PTY sessions, the kill switch, permission lines, **Import muse-auth credentials...**, **Connect**, **Disconnect**, **Launch at login**, **Open Control Panel…**, **Open Setup / Onboarding…**, and **Quit**.
+Opening the menu rebuilds it from the current snapshot: state, VM id, uptime, commands executed, active PTY sessions, the kill switch, **Pause** or **Resume**, permission lines, **Import muse-auth credentials...**, **Connect**, **Disconnect**, **Launch at login**, **Open Control Panel…**, **Open Setup / Onboarding…**, **Language** (System / English / Italiano), and **Quit**.
 
 ## Permissions
 
@@ -317,7 +319,7 @@ swift build
 codesign --verify --deep --strict dist/MuseMacControl.app
 ```
 
-`scripts/build-app.sh` runs `swift build -c "$BUILD_CONFIG"`, writes `dist/MuseMacControl.app`, and checks the signature with `codesign --verify --deep --strict`. `LSUIElement` is true. `LSMinimumSystemVersion` is 14.0. `CFBundleShortVersionString` is 0.2.0 and `CFBundleVersion` is 2. `APP_SIGN_IDENTITY` wins when set. Otherwise the script takes the first `Apple Development` identity from `security find-identity -v -p codesigning`, and falls back to an ad-hoc signature (`-`) when the machine has none. Copy `dist/MuseMacControl.app` to `/Applications` or run it from `dist`. Developer ID signing and notarization are not part of this script.
+`scripts/build-app.sh` runs `swift build -c "$BUILD_CONFIG"`, writes `dist/MuseMacControl.app`, copies `assets/AppIcon.icns` into `Contents/Resources`, and checks the signature with `codesign --verify --deep --strict`. The bundle is assembled in a staging directory and swapped into place with `mv`, so a process already running from `dist/MuseMacControl.app` keeps its open executable. `LSUIElement` is true. `LSMinimumSystemVersion` is 14.0. `CFBundleShortVersionString` is 0.2.0 and `CFBundleVersion` is 2. `CFBundleIconFile` is `AppIcon`. `APP_SIGN_IDENTITY` wins when set. Otherwise the script takes the first `Apple Development` identity from `security find-identity -v -p codesigning`, and falls back to an ad-hoc signature (`-`) when the machine has none. Copy `dist/MuseMacControl.app` to `/Applications` or run it from `dist`. Developer ID signing and notarization are not part of this script.
 
 ## CLI
 
@@ -338,7 +340,8 @@ One command per invocation. An unknown flag, a second command, or `--dry-run` wi
 | `--headless` | Stay running with no menu and no connection loop. |
 | `--show-onboarding` | Menu-bar app, and open Setup immediately. |
 | `--preview-ui <screen>` | Open one screen filled with synthetic demo data. No Keychain and no network. Screens: `onboarding-welcome`, `onboarding-auth`, `onboarding-permissions`, `onboarding-ready`, `dashboard`. An unknown screen exits 2. |
-| `--screenshot-out <path>` | With `--preview-ui`, write a 2x PNG (onboarding 1520×1120, dashboard 1640×1240) and exit 0. No window is left open. |
+| `--screenshot-out <path>` | With `--preview-ui`, write a 2x PNG (onboarding 1840×1200, dashboard 1720×1360) and exit 0. No window is left open. |
+| `--preview-language en\|it\|system` | With `--preview-ui`, render that screen in English, Italian, or the current language. Does not change the saved language choice. |
 | `--send-image <path>` | One-shot `send_image` of a JPEG, PNG, GIF, or WebP file using Keychain credentials. Optional `--message <text>`. Prints status JSON and no secrets. |
 
 ## Configuration

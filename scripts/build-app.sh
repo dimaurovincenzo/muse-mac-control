@@ -26,10 +26,16 @@ fi
 APP="$ROOT/dist/MuseMacControl.app"
 STAGE="$ROOT/dist/MuseMacControl.app.staging"
 PREV="$ROOT/dist/MuseMacControl.app.previous"
+ICON="$ROOT/assets/AppIcon.icns"
+if [[ ! -f "$ICON" ]]; then
+  echo "missing assets/AppIcon.icns" >&2
+  exit 1
+fi
 rm -rf "$STAGE"
-mkdir -p "$STAGE/Contents/MacOS"
+mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 cp "$BIN" "$STAGE/Contents/MacOS/MuseMacControl"
 chmod +x "$STAGE/Contents/MacOS/MuseMacControl"
+cp "$ICON" "$STAGE/Contents/Resources/AppIcon.icns"
 
 cat > "$STAGE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -48,6 +54,13 @@ cat > "$STAGE/Contents/Info.plist" <<EOF
   <string>MuseMacControl</string>
   <key>CFBundleDisplayName</key>
   <string>MuseMacControl</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>it</string>
+  </array>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

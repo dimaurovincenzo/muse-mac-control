@@ -9,7 +9,8 @@ struct DashboardContent: Equatable {
     var killSwitch: Bool
     var uptime: String
     var commands: Int
-    var telemetry: String
+    var avgExecMS: Int
+    var avgGapMS: Int
     var ptySessions: Int
     var capabilities: Int
     var permissions: [PermissionCardModel]
@@ -36,14 +37,11 @@ final class DashboardModel: ObservableObject {
             killSwitch: false,
             uptime: "12:40",
             commands: 18,
-            telemetry: "18 commands, avg exec 4ms, avg gap 1840ms",
+            avgExecMS: 4,
+            avgGapMS: 1840,
             ptySessions: 1,
             capabilities: CommandRegistry.capabilityCount,
-            permissions: [
-                PermissionCardModel(id: "screen", title: "Screen Recording", detail: "Required for visual control", pill: "Granted", tone: .good),
-                PermissionCardModel(id: "accessibility", title: "Accessibility", detail: "Required for input and UI inspection", pill: "Granted", tone: .good),
-                PermissionCardModel(id: "automation", title: "Automation", detail: "Optional. Requested on demand by macOS", pill: "On Demand", tone: .neutral),
-            ],
+            permissions: permissionCards(from: PermissionSnapshot(screenRecording: true, accessibility: true, automation: .unknown)),
             launchAtLogin: false,
             activity: [
                 ActivityLineModel(id: 1, time: "12:00:01", level: "info", category: "connection", message: "phase connecting"),
@@ -63,7 +61,8 @@ final class DashboardModel: ObservableObject {
             killSwitch: false,
             uptime: "00:00",
             commands: 0,
-            telemetry: CommandTelemetry.shared.compactSummary(),
+            avgExecMS: 0,
+            avgGapMS: 0,
             ptySessions: 0,
             capabilities: CommandRegistry.capabilityCount,
             permissions: [],
@@ -89,16 +88,24 @@ final class DashboardModel: ObservableObject {
     }
 
     func refresh() {
+        if live == nil {
+            var copy = content
+            copy.permissions = permissionCards(from: PermissionSnapshot(screenRecording: true, accessibility: true, automation: .unknown))
+            content = copy
+            return
+        }
         guard let live else { return }
         let status = live.runtime.cache.current()
         let label = Bundle.main.bundleIdentifier ?? museMacControlBundleID
+        let telemetry = CommandTelemetry.shared.summaryJSON()
         content = DashboardContent(
             state: status.state,
             deviceName: live.deviceName,
             killSwitch: KillSwitch.shared.isActive(),
             uptime: formatUptime(status.uptime()),
-            commands: status.commandsExecuted,
-            telemetry: CommandTelemetry.shared.compactSummary(),
+            commands: telemetry["total_commands"]?.int ?? status.commandsExecuted,
+            avgExecMS: telemetry["avg_exec_ms"]?.int ?? 0,
+            avgGapMS: telemetry["avg_gap_ms"]?.int ?? 0,
             ptySessions: activeTerminalSessionCount(),
             capabilities: CommandRegistry.capabilityCount,
             permissions: permissionCards(from: currentPermissions()),
@@ -136,6 +143,20 @@ final class DashboardModel: ObservableObject {
         Task {
             await live.runtime.supervisor.disconnect()
             refresh()
+        }
+    }
+
+    func togglePause() {
+        setKillSwitch(!content.killSwitch)
+    }
+
+    func signOut() {
+        guard let live else { return }
+        try? live.runtime.store.clear()
+        Task {
+            await live.runtime.supervisor.disconnect()
+            refresh()
+            live.openSetup()
         }
     }
 
@@ -186,11 +207,13 @@ private struct LiveDashboard {
 
 struct DashboardView: View {
     @ObservedObject var model: DashboardModel
+    @ObservedObject var localization = LocalizationController.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             header
             metrics
+            telemetry
             permissions
             actions
             activity
@@ -198,42 +221,82 @@ struct DashboardView: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .windowBackgroundColor))
+        .onReceive(NotificationCenter.default.publisher(for: AppLocalization.didChangeNotification)) { _ in
+            model.refresh()
+        }
     }
 
     private var header: some View {
         HStack(spacing: 12) {
-            Image(systemName: "laptopcomputer")
-                .font(.system(size: 28))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 36)
+            AppIconView(size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text("MuseMacControl")
+                Text(localization.t(.appName))
                     .font(.system(size: 20, weight: .semibold))
                 Text(model.content.deviceName)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            StatusPill(title: connectionTitle(model.content.state), color: connectionColor(model.content.state))
-            Toggle("Kill Switch", isOn: Binding(
+            LanguagePicker()
+            StatusPill(
+                title: connectionTitle(model.content.state, killSwitch: model.content.killSwitch),
+                color: connectionColor(model.content.killSwitch ? .killSwitchActive : model.content.state)
+            )
+            Toggle(localization.t(.killSwitch), isOn: Binding(
                 get: { model.content.killSwitch },
                 set: { model.setKillSwitch($0) }
             ))
             .toggleStyle(.switch)
             .tint(.red)
             .labelsHidden()
-            Text("Kill Switch")
+            Text(localization.t(.killSwitch))
                 .font(.system(size: 12, weight: .semibold))
         }
     }
 
     private var metrics: some View {
         HStack(spacing: 10) {
-            MetricCard(title: "Status", value: connectionTitle(model.content.state), caption: "Uptime \(model.content.uptime)")
-            MetricCard(title: "Commands", value: "\(model.content.commands)", caption: model.content.telemetry)
-            MetricCard(title: "PTY Sessions", value: "\(model.content.ptySessions)", caption: "Active")
-            MetricCard(title: "Capabilities", value: "\(model.content.capabilities)", caption: "Commands exposed")
+            MetricCard(
+                title: localization.t(.status),
+                value: connectionTitle(model.content.state, killSwitch: model.content.killSwitch),
+                caption: "\(localization.t(.uptime)) \(model.content.uptime)"
+            )
+            MetricCard(title: localization.t(.commands), value: "\(model.content.commands)", caption: localization.t(.telemetry))
+            MetricCard(title: localization.t(.ptySessions), value: "\(model.content.ptySessions)", caption: localization.t(.active))
+            MetricCard(title: localization.t(.capabilities), value: "\(model.content.capabilities)", caption: localization.t(.commandsExposed))
         }
+    }
+
+    private var telemetry: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(localization.t(.telemetry))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text("\(model.content.commands)")
+                    .font(.system(size: 18, weight: .semibold))
+                Text(localization.t(.commands))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            Divider().frame(height: 44)
+            telemetryValue(title: localization.t(.avgExec), value: "\(model.content.avgExecMS) ms")
+            telemetryValue(title: localization.t(.avgGap), value: "\(model.content.avgGapMS) ms")
+            Spacer()
+        }
+        .padding(12)
+        .background(cardBackground)
+    }
+
+    private func telemetryValue(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 18, weight: .semibold))
+        }
+        .frame(minWidth: 110, alignment: .leading)
     }
 
     private var permissions: some View {
@@ -245,7 +308,7 @@ struct DashboardView: View {
                         Spacer()
                         TonePill(title: card.pill, tone: card.tone)
                     }
-                    Button("Open Settings") { model.openSettings(card.id) }
+                    Button(localization.t(.openSystemSettings)) { model.openSettings(card.id) }
                         .buttonStyle(.borderless)
                         .font(.system(size: 11))
                 }
@@ -258,31 +321,33 @@ struct DashboardView: View {
 
     private var actions: some View {
         HStack(spacing: 10) {
-            Button("Connect") { model.connect() }
-            Button("Disconnect") { model.disconnect() }
-            Toggle("Start at Login", isOn: Binding(
+            Button(localization.t(.reconnect)) { model.connect() }
+            Button(localization.t(.disconnect)) { model.disconnect() }
+            Button(model.content.killSwitch ? localization.t(.resume) : localization.t(.pause)) { model.togglePause() }
+            Toggle(localization.t(.startAtLogin), isOn: Binding(
                 get: { model.content.launchAtLogin },
                 set: { model.setLaunchAtLogin($0) }
             ))
             .toggleStyle(.switch)
             Spacer()
-            Button("Re-check") { model.recheck() }
-            Button("Open Setup") { model.openSetup() }
+            Button(localization.t(.recheck)) { model.recheck() }
+            Button(localization.t(.signOut)) { model.signOut() }
+            Button(localization.t(.openSetup)) { model.openSetup() }
         }
     }
 
     private var activity: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Recent Activity")
+                Text(localization.t(.recentActivity))
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Button("Clear") { model.clearActivity() }
+                Button(localization.t(.clear)) { model.clearActivity() }
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     if model.content.activity.isEmpty {
-                        Text("No activity yet.")
+                        Text(localization.t(.noActivity))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 8)
@@ -316,16 +381,26 @@ struct DashboardView: View {
 @MainActor
 final class DashboardWindowController: NSWindowController {
     let model: DashboardModel
+    private var languageObserver: NSObjectProtocol?
 
     init(model: DashboardModel) {
         self.model = model
         let host = NSHostingController(rootView: DashboardView(model: model))
         let window = NSWindow(contentViewController: host)
-        window.title = "MuseMacControl"
-        window.setContentSize(NSSize(width: 820, height: 620))
+        window.title = AppLocalization.shared.string(.appName)
+        window.setContentSize(NSSize(width: 860, height: 680))
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.isReleasedWhenClosed = false
         super.init(window: window)
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: AppLocalization.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.window?.title = AppLocalization.shared.string(.appName)
+            }
+        }
     }
 
     required init?(coder: NSCoder) { nil }

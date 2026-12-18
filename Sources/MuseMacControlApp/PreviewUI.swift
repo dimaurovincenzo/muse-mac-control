@@ -3,8 +3,8 @@ import SwiftUI
 import MuseMacControlCore
 
 enum PreviewMetrics {
-    static let onboarding = CGSize(width: 760, height: 560)
-    static let dashboard = CGSize(width: 820, height: 620)
+    static let onboarding = CGSize(width: 920, height: 600)
+    static let dashboard = CGSize(width: 860, height: 680)
     static let scale: CGFloat = 2
 }
 
@@ -14,8 +14,8 @@ func previewPointSize(_ screen: PreviewScreen) -> CGSize {
 
 func previewTitle(_ screen: PreviewScreen) -> String {
     switch screen {
-    case .dashboard: return "MuseMacControl"
-    default: return "MuseMacControl Setup"
+    case .dashboard: return AppLocalization.shared.string(.appName)
+    default: return AppLocalization.shared.string(.setupWindowTitle)
     }
 }
 
