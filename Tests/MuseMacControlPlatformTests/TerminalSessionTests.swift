@@ -247,6 +247,68 @@ struct TerminalSessionTests {
         let missingID = CommandRegistry.run(command: "terminal.read", params: [:], timeoutMS: nil)
         #expect(missingID.error == "invalid_params: session_id is required")
     }
+
+    @Test func controlBytesStayInsideTheOutboundCapAndDoNotSkip() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mmc-controls-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var payload = Data(count: 100_000)
+        for index in payload.indices {
+            payload[index] = index.isMultiple(of: 3) ? 0x1B : 0x00
+        }
+        let file = directory.appendingPathComponent("controls.bin")
+        try payload.write(to: file)
+        let opened = CommandRegistry.run(
+            command: "terminal.open",
+            params: [
+                "shell": .string("/bin/sh"),
+                "args": .array([.string("-c"), .string("stty raw -echo; cat \"$MMC_FILE\"")]),
+                "env": .object(["MMC_FILE": .string(file.path)]),
+                "cols": .int(80),
+                "rows": .int(24),
+            ],
+            timeoutMS: nil
+        )
+        let id = try #require(opened.payload["session_id"]?.string)
+        defer { closeSession(id) }
+        #expect(opened.ok, "\(opened.error ?? "")")
+        var cursor = 0
+        var collected = Data()
+        let deadline = Date().addingTimeInterval(8)
+        while collected.count < payload.count && Date() < deadline {
+            let result = CommandRegistry.run(
+                command: "terminal.read",
+                params: [
+                    "session_id": .string(id),
+                    "cursor": .int(cursor),
+                    "max_bytes": .int(96_000),
+                    "wait_ms": .int(400),
+                ],
+                timeoutMS: nil
+            )
+            #expect(result.ok, "\(result.error ?? "")")
+            let bytes = payloadBytes(result.payload)
+            let next = try #require(result.payload["next_cursor"]?.int)
+            #expect(next == cursor + bytes.count)
+            if !bytes.isEmpty {
+                var message = result.jsonObject()
+                message["method"] = .string("link.result")
+                message["id"] = .string("00000000-0000-0000-0000-000000000001")
+                let encoded = try JSONValue.object(message).jsonData()
+                #expect(encoded.count <= MuseLimits.linkControlMaxOutboundBytes)
+                #expect(encoded.count <= MuseLimits.outboundSafeBudget)
+            }
+            if bytes.count >= 90_000 {
+                #expect(result.payload["data"] == nil)
+                #expect(result.payload["encoding"] == .string("base64"))
+            }
+            collected.append(bytes)
+            cursor = next
+            if bytes.isEmpty && result.payload["eof"] == .bool(true) { break }
+        }
+        #expect(collected == payload)
+    }
 }
 
 private func openShell() throws -> (id: String, pid: pid_t) {

@@ -24,10 +24,16 @@ public enum MuseLimits {
     public static let handshakeTimeout: TimeInterval = 20
     /// A session that stays up at least this long resets reconnect backoff.
     public static let healthySession: TimeInterval = 30
+    /// Device access tokens are rotated at this age, and again when a link returns 401.
+    public static let tokenRefreshAge: TimeInterval = 10_800
+    /// `terminal.read` and other producers stay under this so a real invoke id still fits in 256 KiB.
+    public static let outboundSafeBudget = 240 * 1024
 
     public static let noisePath = "/v1/noise"
     public static let linkControlPath = "/link-control"
     public static let defaultAPIBaseURL = "https://api.muse.ai"
+    /// Used when a credential import does not include `noise_host`.
+    public static let defaultNoiseHost = "hatch.metaaivm.com"
 }
 
-public let museProtocolVersion = "0.1.0"
+public let museProtocolVersion = "0.2.0"

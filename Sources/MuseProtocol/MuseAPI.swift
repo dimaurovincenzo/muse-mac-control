@@ -1,12 +1,16 @@
 import Darwin
 import Foundation
 
-public struct VirtualMachine: Sendable, Equatable {
+public struct VirtualMachine: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var vmURL: String
     public var vmAuthToken: String
     public var vmName: String
     public var vmID: String
     public var isDefault: Bool
+
+    public var description: String { "VirtualMachine(redacted)" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
 
     public init(vmURL: String, vmAuthToken: String, vmName: String, vmID: String, isDefault: Bool) {
         self.vmURL = vmURL
@@ -17,9 +21,13 @@ public struct VirtualMachine: Sendable, Equatable {
     }
 }
 
-public struct DeviceTokenPair: Sendable, Equatable {
+public struct DeviceTokenPair: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var accessToken: String
     public var refreshToken: String
+
+    public var description: String { "DeviceTokenPair(redacted)" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
 
     public init(accessToken: String, refreshToken: String) {
         self.accessToken = accessToken
@@ -115,6 +123,17 @@ public struct MuseAPIClient: Sendable {
         URL(string: baseURL.absoluteString + path) ?? baseURL
     }
 }
+
+public protocol DeviceTokenAPI: Sendable {
+    func fetchVMs(accessToken: String) async -> MuseAPIResponse<[VirtualMachine]>
+    func refreshDeviceToken(
+        refreshToken: String,
+        deviceID: String,
+        sdkToken: String?
+    ) async -> MuseAPIResponse<DeviceTokenPair?>
+}
+
+extension MuseAPIClient: DeviceTokenAPI {}
 
 func rawRefreshToken(_ token: String) -> String {
     guard let index = token.lastIndex(of: ":") else { return token }

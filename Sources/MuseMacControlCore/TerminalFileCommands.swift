@@ -31,7 +31,7 @@ func terminalAndFileCommandSpecs() -> [String: JSONValue] {
         ]),
         "terminal.read": .object([
             "description": .string(
-                "Read PTY output from a monotonic byte cursor. At most 96000 bytes. Omitted cursor continues from the previous next_cursor."
+                "Read PTY output from a monotonic byte cursor. At most 96000 bytes. Omitted cursor continues from the previous next_cursor. Control-heavy output is returned as data_base64 when a JSON string would exceed the outbound budget, and next_cursor advances only by the bytes returned."
             ),
             "required": .object([
                 "session_id": field("string", "Session from terminal.open."),
@@ -202,6 +202,67 @@ private func readTerminal(_ params: [String: JSONValue]) throws -> CommandResult
     let maxBytes = try cappedBytes(params, key: "max_bytes", default: 65_536, cap: 96_000)
     let waitMS = try waitMilliseconds(params)
     let read = try TerminalControl.read(sessionID: id, cursor: cursor, maxBytes: maxBytes, waitMS: waitMS)
+    let result = terminalResult(id: id, read: read)
+    if OutboundBudget.fits(result) { return result }
+    let bytes = terminalBytes(read)
+    guard !bytes.isEmpty else { return OutboundBudget.enforce(result) }
+    let start = read.nextCursor - bytes.count
+    let fitted = OutboundBudget.fitDataField(bytes: bytes) { prefix, useBase64 in
+        terminalChunkResult(
+            id: id,
+            bytes: prefix,
+            base64: useBase64,
+            nextCursor: start + prefix.count,
+            dropped: read.droppedBytes,
+            eof: read.eof && prefix.count == bytes.count,
+            running: read.running,
+            exitCode: read.exitCode
+        )
+    }
+    if fitted.consumed == 0 {
+        _ = try TerminalControl.read(sessionID: id, cursor: start, maxBytes: 0, waitMS: 0)
+        return .failure("result exceeds 256 KiB outbound cap")
+    }
+    if fitted.consumed == bytes.count {
+        return terminalChunkResult(
+            id: id,
+            bytes: bytes,
+            base64: fitted.base64,
+            nextCursor: read.nextCursor,
+            dropped: read.droppedBytes,
+            eof: read.eof,
+            running: read.running,
+            exitCode: read.exitCode
+        )
+    }
+    let again = try TerminalControl.read(sessionID: id, cursor: start, maxBytes: fitted.consumed, waitMS: 0)
+    let againBytes = terminalBytes(again)
+    let rebuilt = terminalChunkResult(
+        id: id,
+        bytes: againBytes,
+        base64: fitted.base64 || again.text == nil,
+        nextCursor: again.nextCursor,
+        dropped: again.droppedBytes,
+        eof: again.eof,
+        running: again.running,
+        exitCode: again.exitCode
+    )
+    if OutboundBudget.fits(rebuilt) { return rebuilt }
+    let encoded = terminalChunkResult(
+        id: id,
+        bytes: againBytes,
+        base64: true,
+        nextCursor: again.nextCursor,
+        dropped: again.droppedBytes,
+        eof: again.eof,
+        running: again.running,
+        exitCode: again.exitCode
+    )
+    if OutboundBudget.fits(encoded) { return encoded }
+    return .failure("result exceeds 256 KiB outbound cap")
+}
+
+private func terminalResult(id: String, read: TerminalReadInfo) -> CommandResult {
     var payload: [String: JSONValue] = [
         "session_id": .string(id),
         "next_cursor": .int(read.nextCursor),
@@ -218,6 +279,42 @@ private func readTerminal(_ params: [String: JSONValue]) throws -> CommandResult
         payload["encoding"] = .string("base64")
     }
     return .success(payload)
+}
+
+private func terminalChunkResult(
+    id: String,
+    bytes: Data,
+    base64: Bool,
+    nextCursor: Int,
+    dropped: Int,
+    eof: Bool,
+    running: Bool,
+    exitCode: Int?
+) -> CommandResult {
+    var payload: [String: JSONValue] = [
+        "session_id": .string(id),
+        "next_cursor": .int(nextCursor),
+        "dropped_bytes": .int(dropped),
+        "eof": .bool(eof),
+        "running": .bool(running),
+        "exit_code": exitCode.map { .int($0) } ?? .null,
+    ]
+    if base64 {
+        payload["data_base64"] = .string(bytes.base64EncodedString())
+        payload["encoding"] = .string("base64")
+    } else if let text = String(data: bytes, encoding: .utf8) {
+        payload["data"] = .string(text)
+    } else {
+        payload["data_base64"] = .string(bytes.base64EncodedString())
+        payload["encoding"] = .string("base64")
+    }
+    return .success(payload)
+}
+
+private func terminalBytes(_ read: TerminalReadInfo) -> Data {
+    if let text = read.text { return Data(text.utf8) }
+    if let encoded = read.base64, let data = Data(base64Encoded: encoded) { return data }
+    return Data()
 }
 
 private func resizeTerminal(_ params: [String: JSONValue]) throws -> CommandResult {

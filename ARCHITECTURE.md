@@ -7,8 +7,13 @@ flowchart LR
     subgraph app [MuseMacControlApp]
         CLI["CLI flags"]
         Menu["Menu bar"]
+        Hooks["Sleep and path monitor"]
     end
     subgraph core [MuseMacControlCore]
+        Supervisor["ConnectionSupervisor"]
+        Store["CredentialStore"]
+        Refresh["TokenRefresher"]
+        Kill["Kill switch"]
         Registry["commands_v2"]
     end
     subgraph platform [MuseMacControlPlatform]
@@ -26,9 +31,16 @@ flowchart LR
         Frames["Protobuf frames and chunking"]
         Control["/link-control codec"]
     end
-    CLI --> Registry
-    Menu --> Registry
-    Session --> Registry
+    Menu --> Supervisor
+    CLI --> Store
+    Hooks --> Supervisor
+    Supervisor --> Store
+    Supervisor --> Refresh
+    Supervisor --> Session
+    Refresh --> API
+    Refresh --> Store
+    Session --> Kill
+    Kill --> Registry
     Registry --> Screen
     Registry --> Input
     Registry --> Apps
@@ -59,7 +71,8 @@ flowchart LR
 
 | Budget | Limit | Where it is enforced |
 | --- | --- | --- |
-| `/link-control` outbound JSON | 256 KiB (`262144` bytes), excluding the 4-byte length prefix | `encodeLinkControlPayload` throws `LinkControlError.payloadTooLarge` before any byte is framed or written |
+| `/link-control` outbound JSON | 256 KiB (`262144` bytes), excluding the 4-byte length prefix | `boundedLinkResult` and `OutboundBudget.enforce` replace an oversized `link.result` with `result exceeds 256 KiB outbound cap` before framing. `encodeLinkControlPayload` still throws `LinkControlError.payloadTooLarge` |
+| Producer safe budget | 240 KiB (`245760` bytes) of the same `link.result` JSON, measured with a 36-character probe id | `terminal.read` shrinks or switches to base64 before it returns. The hard cap stays 262144 so a 170 KiB screenshot still fits |
 | `/link-control` inbound JSON | 4 MiB | `LinkControlDecoder` |
 | Noise chunk | 65489 bytes | encoder chunk count and decoder |
 | Chunks per payload | 256 | encoder and decoder |
@@ -67,10 +80,10 @@ flowchart LR
 | Command output | 96 KiB (`98304` bytes) per stream | `system.run`, with `truncated: true` |
 | Screenshot binary | 170 KiB (`174080` bytes) | `ImageBudgetEncoder` before base64 |
 | `ui.tree` result JSON | 200000 bytes, caller default 180000 | UTF-8 size of `{"ok":true,"payload":...}` in `AXTreeEngine`. Requested `max_bytes` above 200000 is clamped. 200000 is below 220000, so `method` and `id` on `link.result` still fit under 256 KiB |
-| `terminal.read` data | 96000 bytes | `max_bytes` is clamped here. An ASCII chunk plus JSON stays under the 256 KiB outbound cap |
+| `terminal.read` data | 96000 bytes, then the 240 KiB JSON budget | `max_bytes` is clamped to 96000. Text is kept when the whole `link.result` fits in 240 KiB. Otherwise base64 is used when it carries more bytes, or the chunk is shortened on a UTF-8 boundary and `next_cursor` matches the bytes returned |
 | `file.read` / `file.write` chunk | 64 KiB (`65536` bytes) | Decoded chunk cap. `file.read` repeats the bytes in `data_b64` and `data_base64`; both fields plus JSON stay under 256 KiB |
 
-96 KiB per stream is what keeps a normal `link.result` under the 256 KiB cap after JSON framing. A screenshot is capped at 170 KiB of image bytes so that base64 (about 4/3) plus the JSON fields stay under the same 256 KiB cap. The encoder drops JPEG quality along a fixed ladder, then scales the bitmap down uniformly, and repeats. PNG does not use the quality ladder. If a result still does not fit, the session sends a short `ok: false` error instead of the oversized payload.
+96 KiB per stream is what keeps a normal ASCII `link.result` under the 256 KiB cap after JSON framing. Control bytes expand to `\u00XX`, so `terminal.read` does not rely on the byte cap alone: it serializes the full `link.result` and, above 240 KiB, prefers base64 or a shorter prefix. A screenshot is capped at 170 KiB of image bytes so that base64 (about 4/3) plus the JSON fields stay under the same 256 KiB cap. The encoder drops JPEG quality along a fixed ladder, then scales the bitmap down uniformly, and repeats. PNG does not use the quality ladder. If a result still does not fit, the registry or the session sends `result exceeds 256 KiB outbound cap` instead of the oversized payload.
 
 ## Coordinates
 
@@ -90,7 +103,7 @@ Quartz global points and AppKit points share the primary display but not the ori
 
 `TerminalSessions` is a lock-protected manager. `terminal.open` allocates a PTY with `posix_openpt` (`O_NOCTTY`, so the parent does not adopt the slave), then `fork` and `exec`. The child calls `setsid`, `ioctl(TIOCSCTTY)`, and `dup2` onto 0, 1, and 2, closes other descriptors, and resets signals before `execve`. The default shell is an absolute `$SHELL`, or `/bin/zsh`. Default args are `["-l"]`. The environment is the process environment plus `TERM=xterm-256color` unless the caller overrides it. `system.run` does not inherit that environment.
 
-At most 16 sessions exist. The 17th open returns `session_limit`. Each session has a reader thread and a 1 MiB ring. The ring records a monotonic produced offset. `terminal.read` `cursor` addresses that offset. An omitted cursor continues from the previous `next_cursor` for the session, or 0. Bytes overwritten before `cursor` are reported as `dropped_bytes` and are not returned. `max_bytes` defaults to 65536 and is clamped to 96000. `wait_ms` defaults to 0 and is clamped to 5000. UTF-8 text is returned in `data`. Invalid UTF-8 is returned as `data_base64` with `encoding` `base64`. An incomplete sequence at the end of a chunk is held back while more output is buffered.
+At most 16 sessions exist. The 17th open returns `session_limit`. Each session has a reader thread and a 1 MiB ring. The ring records a monotonic produced offset. `terminal.read` `cursor` addresses that offset. An omitted cursor continues from the previous `next_cursor` for the session, or 0. Bytes overwritten before `cursor` are reported as `dropped_bytes` and are not returned. `max_bytes` defaults to 65536 and is clamped to 96000. `wait_ms` defaults to 0 and is clamped to 5000. UTF-8 text is returned in `data` when that `link.result` is at most 240 KiB. Invalid UTF-8, and control-heavy text that would exceed that budget, is returned as `data_base64` with `encoding` `base64`. A shortened chunk re-reads from the original cursor with `max_bytes` equal to the bytes actually returned, so the session cursor and `next_cursor` stay aligned. An incomplete sequence at the end of a chunk is held back while more output is buffered.
 
 `terminal.signal` sends the signal to the foreground process group from `tcgetpgrp(master)`. If that call does not return a group, the signal goes to the shell's process group (`kill(-pid, sig)`, because `setsid` makes the pid the process group id). Accepted names are `SIGINT`, `SIGTERM`, `SIGKILL`, `SIGHUP`, `SIGTSTP`, and `SIGCONT`. `terminal.resize` uses `TIOCSWINSZ` and then `SIGWINCH` to that same group.
 
@@ -106,13 +119,25 @@ On macOS a non-blocking read of the master can keep returning `EAGAIN` after the
 
 `file.write` stores chunks in `.<filename>.musemaccontrol-partial` beside the target. Offset 0 truncates that partial, which also drops an abandoned upload. Each later `offset` must equal the bytes already in the partial. On the final chunk the partial is hashed, checked against `sha256` or `expected_sha256` when one was sent, and `rename`d over the target. A hash mismatch or `overwrite: false` when the target exists deletes the partial and returns `failed`. If `final` is omitted and `offset` is 0, the write is final, so a single-chunk upload is atomic. If `final` is omitted on a later chunk, the chunk is not final. There is no separate append mode. Leftover partials are not garbage-collected except by a new upload at offset 0, a hash mismatch, or an overwrite refusal.
 
-`MuseMacControlApp` is a shell. It does not open a socket and it does not embed a token. A later phase will own the pairing file and call `LinkSession.run()`.
+## Credentials, supervisor, and lifecycle
+
+`CredentialStore` sits on a `CredentialBackend`. The app uses `KeychainCredentialBackend` (generic password, service = bundle identifier, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). Tests use `InMemoryCredentialBackend`. `importAuthState` reads one explicit file and writes the store. `TokenRefresher` calls `DeviceTokenAPI.refreshDeviceToken` when `access_token_saved_at` is missing or at least 10800 seconds old, and when `refreshNow` is asked after a 401. The new pair is saved before the caller reconnects. One refresh runs at a time.
+
+`ConnectionSupervisor` selects the VM, builds `LinkSessionConfig` with the VM auth token, and passes a handler that calls `CommandRegistry.run`. `LinkSession` exposes `stop()`, `reconnectNow()` (sets the reconnect flag, resets backoff, closes the transport), `updateAuthorizationToken`, and `updateConnection`. `notices` is an `AsyncStream` of phase and attempt events. `run()` still returns `unpaired` without reconnecting, and a plain close still uses the 2–60 second backoff unless `reconnectNow` was requested. `StatusCache` is readable from the menu without awaiting the actor.
+
+`LifecycleMonitor` takes a sleep source, a network-path source, and a `LinkControlling` target. The app adapters are `NSWorkspace` will-sleep / did-wake and `NWPathMonitor`. Sleep calls `suspendForSleep`. Wake calls `ensureFreshToken` then `reconnectWithBackoffReset`, which starts a new session rather than continuing the old backoff. An unsatisfied path calls `markOffline`. A later satisfied path, or a change in the sorted interface list, reconnects. The same event twice is dropped.
+
+`KillSwitch.shared` is checked at the start of `CommandRegistry.run` while a recursive lock is held, so a test can force the switch for one invoke without racing other tests. The default store is in memory. The app replaces it with `UserDefaults` key `killSwitchActive`. `setKillSwitch(active: true)` stops the session and closes PTY sessions.
+
+SIGTERM and SIGINT are caught with retained `DispatchSource` signal sources. The daemon stops the supervisor and closes PTY sessions, then exits 0. The GUI calls `NSApp.terminate`, and `applicationWillTerminate` waits up to 2 seconds for the same shutdown on a detached task.
+
+The launch-agent plist is `Label`, `ProgramArguments` = `[executable]`, `RunAtLoad` = true. `LaunchAgentFiles` only writes the directory it is given. `launchctl bootstrap` / `bootout gui/<uid>` runs only from the CLI and the menu toggle, not from tests.
 
 ## macOS TCC and signing
 
 The app is not sandboxed. `device.health` uses `sysctl`, `host_statistics64`, and `FileManager` / `statfs`, which do not prompt. `system.run` uses `posix_spawn` of `/bin/bash` in a new session so a timeout can `killpg` the child. The child gets a small environment (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TMPDIR`) rather than the parent's variables.
 
-Screen Recording and Accessibility are checked and never requested. `screen.capture` calls `CGPreflightScreenCaptureAccess` and returns `permission_denied: screen_recording` when it is false. `input.mouse`, `input.keyboard`, `ui.tree`, and `ui.action` call `AXIsProcessTrusted` and return `permission_denied: accessibility` when it is false. Parameters are validated before that check, so a bad request does not post events, does not touch an accessibility element, and does not depend on the permission. `scripts/build-app.sh` sets `NSScreenCaptureUsageDescription` on the app bundle. There is no Accessibility usage string because the process does not call `AXIsProcessTrustedWithOptions`.
+Screen Recording and Accessibility are checked and never requested. `screen.capture` calls `CGPreflightScreenCaptureAccess` and returns `permission_denied: screen_recording` when it is false. `input.mouse`, `input.keyboard`, `ui.tree`, and `ui.action` call `AXIsProcessTrusted` and return `permission_denied: accessibility` when it is false. Parameters are validated before that check, so a bad request does not post events, does not touch an accessibility element, and does not depend on the permission. The menu and `--check-permissions` also call `AEDeterminePermissionToAutomateTarget` on System Events with `askUserIfNeeded` false. `noErr` is granted, `errAEEventNotPermitted` is missing, and `errAEEventWouldRequireUserConsent` or any other status is unknown. `scripts/build-app.sh` sets `NSScreenCaptureUsageDescription` and `NSAppleEventsUsageDescription`. There is no Accessibility usage string because the process does not call `AXIsProcessTrustedWithOptions`. `CFBundleShortVersionString` is 0.2.0 and `CFBundleVersion` is 2, matching `museProtocolVersion`.
 
 `ui.tree` walks `AXChildren` from `AXUIElementCreateApplication`. Refs are role-code plus sibling index (`w0/c2/b1`). `ui.action` replays that path and refuses a role mismatch with `stale_ref` instead of acting on a different element. Each element used for the command gets its own `AXUIElementSetMessagingTimeout` (at most 2 seconds). The process-wide timeout is left unchanged because it is shared by concurrent invokes. `kAXPositionAttribute` is already the Quartz top-left point (menu-bar screen origin, y down), so window moves do not flip coordinates. The encoded command result is capped at 200000 bytes, under the 256 KiB `/link-control` outbound limit.
 

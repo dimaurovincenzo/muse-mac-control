@@ -106,13 +106,29 @@ public struct DeviceDescription: Sendable, Equatable {
     }
 }
 
-public struct LinkSessionConfig: Sendable {
+public enum LinkPhase: String, Sendable, Equatable {
+    case connecting
+    case connected
+    case reconnecting
+    case disconnected
+}
+
+public enum LinkNotice: Sendable, Equatable {
+    case phase(LinkPhase)
+    case attempt(LinkOutcome)
+}
+
+public struct LinkSessionConfig: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var noiseHost: String
     public var vmID: String
     public var authorizationToken: String
     public var device: DeviceDescription
     public var connector: TransportConnector
     public var userAgent: String
+
+    public var description: String { "LinkSessionConfig(redacted)" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
 
     public init(
         noiseHost: String,
@@ -136,40 +152,144 @@ public struct LinkSessionConfig: Sendable {
 public typealias CommandHandler = @Sendable (String, [String: JSONValue], Int?) -> [String: JSONValue]
 
 public actor LinkSession {
-    public let config: LinkSessionConfig
+    public private(set) var config: LinkSessionConfig
     public private(set) var registeredAt: Date?
+    public nonisolated let notices: AsyncStream<LinkNotice>
     private let handler: CommandHandler
     private let slots = AsyncSemaphore(MuseLimits.maxConcurrentInvocations)
+    private let noticeContinuation: AsyncStream<LinkNotice>.Continuation
     private var invokeTasks: [Task<Void, Never>] = []
+    private var phaseHandler: (@Sendable (LinkPhase) -> Void)?
+    private var activeTransport: (any MuseTransport)?
+    private var stopRequested = false
+    private var reconnectRequested = false
+    private var resetBackoffRequested = false
+    private var sleepContinuation: CheckedContinuation<Void, Never>?
+    private var sleepTask: Task<Void, Never>?
+    private var sleepGeneration: UInt64 = 0
 
     public init(config: LinkSessionConfig, handler: @escaping CommandHandler) {
         self.config = config
         self.handler = handler
+        var continuation: AsyncStream<LinkNotice>.Continuation!
+        notices = AsyncStream(bufferingPolicy: .bufferingNewest(32)) { continuation = $0 }
+        noticeContinuation = continuation
+    }
+
+    /// Ends `run()` with `.stopped`, closes the transport, and cancels in-flight invokes.
+    public func stop() async {
+        stopRequested = true
+        wakeSleep()
+        await activeTransport?.close()
+        cancelInvokes()
+    }
+
+    /// Drops the current transport, resets reconnect backoff, and connects again immediately.
+    public func reconnectNow() async {
+        reconnectRequested = true
+        resetBackoffRequested = true
+        wakeSleep()
+        await activeTransport?.close()
+    }
+
+    public func updateAuthorizationToken(_ token: String) {
+        config.authorizationToken = token
+    }
+
+    public func updateConnection(vmID: String, authorizationToken: String) {
+        config.vmID = vmID
+        config.authorizationToken = authorizationToken
+    }
+
+    /// Called off the actor. Must not call back into this session synchronously.
+    public func setPhaseHandler(_ handler: (@Sendable (LinkPhase) -> Void)?) {
+        phaseHandler = handler
     }
 
     /// Connect, serve invokes, and reconnect with backoff until stop, unpair, or cancellation.
     public func run() async -> LinkOutcome {
+        defer {
+            emit(.phase(.disconnected))
+            noticeContinuation.finish()
+        }
         var backoff = ReconnectBackoff()
-        while !Task.isCancelled {
+        var reconnecting = false
+        while !stopRequested && !Task.isCancelled {
+            emit(.phase(reconnecting ? .reconnecting : .connecting))
             let started = ContinuousClock.now
             let outcome = await runOnce()
-            if outcome == .stopped || outcome == .unpaired || Task.isCancelled {
-                return outcome == .unpaired ? .unpaired : (Task.isCancelled ? .stopped : outcome)
-            }
+            emit(.attempt(outcome))
+            if stopRequested || Task.isCancelled { return .stopped }
+            if outcome == .unpaired { return .unpaired }
+            if outcome == .stopped { return .stopped }
             let lasted = Double(started.duration(to: .now).components.seconds)
                 + Double(started.duration(to: .now).components.attoseconds) / 1e18
             if lasted >= MuseLimits.healthySession { backoff.reset() }
-            let delay = backoff.nextDelay()
-            do {
-                try await Task.sleep(for: .seconds(delay))
-            } catch {
-                return .stopped
+            if resetBackoffRequested {
+                backoff.reset()
+                resetBackoffRequested = false
             }
+            if reconnectRequested {
+                reconnectRequested = false
+                reconnecting = true
+                continue
+            }
+            let delay = backoff.nextDelay()
+            emit(.phase(.reconnecting))
+            await interruptibleSleep(delay)
+            if stopRequested || Task.isCancelled { return .stopped }
+            if resetBackoffRequested {
+                backoff.reset()
+                resetBackoffRequested = false
+            }
+            reconnectRequested = false
+            reconnecting = true
         }
         return .stopped
     }
 
+    private func interruptibleSleep(_ seconds: TimeInterval) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            if stopRequested || reconnectRequested {
+                continuation.resume()
+                return
+            }
+            sleepContinuation = continuation
+            let token = sleepGeneration
+            sleepTask = Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                self.completeSleep(token)
+            }
+        }
+    }
+
+    private func completeSleep(_ token: UInt64) {
+        guard token == sleepGeneration else { return }
+        resumeSleep()
+    }
+
+    private func wakeSleep() {
+        sleepGeneration &+= 1
+        sleepTask?.cancel()
+        sleepTask = nil
+        resumeSleep()
+    }
+
+    private func resumeSleep() {
+        guard let continuation = sleepContinuation else { return }
+        sleepContinuation = nil
+        continuation.resume()
+    }
+
+    private func emit(_ notice: LinkNotice) {
+        noticeContinuation.yield(notice)
+        guard case .phase(let phase) = notice, let phaseHandler else { return }
+        Task.detached { phaseHandler(phase) }
+    }
+
     private func runOnce() async -> LinkOutcome {
+        if stopRequested { return .stopped }
+        registeredAt = nil
         let transport: any MuseTransport
         do {
             let url = try noiseWebSocketURL(host: config.noiseHost, vmID: config.vmID)
@@ -181,7 +301,13 @@ public actor LinkSession {
         } catch LinkError.upgradeRejected(let status) {
             return status == 401 ? .authRejected : .forbidden
         } catch {
-            return .closed
+            return stopRequested ? .stopped : .closed
+        }
+        activeTransport = transport
+        if stopRequested {
+            await transport.close()
+            activeTransport = nil
+            return .stopped
         }
 
         let outcome: LinkOutcome
@@ -195,7 +321,9 @@ public actor LinkSession {
             outcome = .closed
         }
         await transport.close()
+        activeTransport = nil
         cancelInvokes()
+        if stopRequested { return .stopped }
         if let status = await transport.rejectedStatus(), outcome == .closed {
             return status == 401 ? .authRejected : (status == 403 ? .forbidden : outcome)
         }
@@ -277,7 +405,10 @@ public actor LinkSession {
         streamID: Int64
     ) -> LinkOutcome? {
         if message["id"]?.string == registerID && message["method"] == nil {
-            if message["error"] == nil { registeredAt = Date() }
+            if message["error"] == nil {
+                registeredAt = Date()
+                emit(.phase(.connected))
+            }
             return nil
         }
         if let event = message["event"]?.string, event == "link.unpaired" || event == "node.unpaired" {
@@ -324,6 +455,7 @@ public actor LinkSession {
         var message = result
         message["method"] = .string("link.result")
         message["id"] = .string(id)
+        message = boundedLinkResult(message)
         do {
             try await sendControl(noise: noise, transport: transport, streamID: streamID, message: message)
         } catch LinkControlError.payloadTooLarge {

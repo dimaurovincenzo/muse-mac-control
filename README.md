@@ -1,6 +1,6 @@
 # MuseMacControl
 
-Menu-bar agent that speaks the Muse gadget protocol on macOS. The Swift package implements Noise XX, the protobuf service envelopes, `/link-control`, and the command set below.
+Menu-bar agent that speaks the Muse gadget protocol on macOS. Version **0.2.0** (`CFBundleVersion` 2). The Swift package implements Noise XX, the protobuf service envelopes, `/link-control`, the command set below, Keychain credential storage, and a connection supervisor.
 
 The default bundle identifier is `io.musemaccontrol.app`. Override it with `APP_BUNDLE_ID` when assembling the app. No credentials, tokens, or machine-specific paths are built into the tree.
 
@@ -9,17 +9,83 @@ The default bundle identifier is `io.musemaccontrol.app`. Override it with `APP_
 | Target | Role |
 | --- | --- |
 | `MuseProtocol` | Noise XX, protobuf wire codec, chunking, `/link-control`, WebSocket `LinkSession`, Muse HTTP client |
-| `MuseMacControlPlatform` | ScreenCaptureKit, CGEvent, Carbon key layout, NSWorkspace, Accessibility, PTY sessions, file IO |
-| `MuseMacControlCore` | `commands_v2` registry and command dispatch |
-| `MuseMacControlApp` | Menu-bar shell and CLI flags |
-| `MuseProtocolTests` | Protocol and command tests, including an optional Python interop check |
+| `MuseMacControlPlatform` | ScreenCaptureKit, CGEvent, Carbon key layout, NSWorkspace, Accessibility, PTY sessions, file IO, permission checks |
+| `MuseMacControlCore` | `commands_v2` registry, credential store, token refresh, connection supervisor, lifecycle, kill switch, launch-agent plist |
+| `MuseMacControlApp` | Menu bar, CLI, Keychain-backed store, sleep and network adapters |
+| `MuseProtocolTests` | Protocol, credentials, lifecycle, kill switch, and command tests, including an optional Python interop check |
 | `MuseMacControlPlatformTests` | Coordinate mapping, image budget, input planning, accessibility snapshots, live window and app lists, PTY sessions, file IO |
 
 `system.run` executes a shell on this Mac. `terminal.*` keeps PTY sessions. `file.read` and `file.write` follow the Muse gadget SDK file contract and run as the current user on absolute paths. `input.mouse` and `input.keyboard` post events into the current session. Treat a paired Muse as a trusted operator.
 
+## Runtime
+
+`ConnectionSupervisor` owns one link. It loads credentials, refreshes the device token when it is at least 10800 seconds old, calls `fetch_vms`, and opens `LinkSession`. The WebSocket bearer is the VM auth token from that list, not the device access token. The VM is the stored `vm_id` when it is still in the list, otherwise the default VM, otherwise the first VM. The Noise host is the stored `noise_host`, or `hatch.metaaivm.com` when that field was not imported. The `link.register` node id is `device_id`. `identity_id` is stored when present and is not used as the node id.
+
+Status is `disconnected`, `connecting`, `connected`, `reconnecting`, `killSwitchActive`, or `missingCredentials`, plus VM id, connected-since / uptime, commands executed, and the active PTY count. A command counts only when it is not rejected by the kill switch.
+
+On HTTP 401 from `fetch_vms`, and on a link close reported as `authRejected`, the supervisor refreshes the device pair, writes the new pair and `access_token_saved_at` before reconnecting, fetches VMs again, and updates the session's VM token. Refreshes are serialized: a second caller waits for the in-flight refresh.
+
+Sleep closes the current session and cancels in-flight invokes. Wake refreshes a stale token, then connects again with backoff reset. An unsatisfied network path marks the link offline and stops it. The path becoming satisfied again, or the interface set changing, forces a clean reconnect with backoff reset. The first satisfied path only records a baseline. Duplicate sleep, wake, and path events are ignored.
+
+`link.unpaired` stops the session and does not start another one. Disconnect does the same until Connect. Launch of the menu-bar app and `--run-daemon` call Connect when credentials exist and the kill switch is off. Import does not connect by itself.
+
+Network and Keychain work for Connect, Disconnect, import, and the launch-agent toggle run off the main thread. The menu reads a cached status snapshot.
+
+## Credentials
+
+Import is one shot and only from a path the user gives: `--import-auth <path>` or the menu item **Import muse-auth credentials...** (`NSOpenPanel`). There is no default path. The import opens the file with `O_NOFOLLOW`, requires a regular file, and refuses a symlink. It reads at most 1 MiB and never writes or deletes the source. The JSON must be an object. `schema`, when present, must be the integer `1`. `device.access_token`, `device.refresh_token`, and `device.device_id` are required and non-empty. Optional `sdk_token`, `vm_id`, `noise_host`, `identity_id`, and `access_token_saved_at` are taken from the top level or from `device`. A missing optional field is listed in the success line (`imported; missing: ...`) and filled later: `vm_id` from `fetch_vms`, `noise_host` from the default host. `gadget_node_id` and `phone_device_id` are ignored. Errors name the problem and do not include file bytes.
+
+Values are stored as generic-password Keychain items. The service string is the app bundle identifier, or `io.musemaccontrol.app` when the process has none. Accessibility is `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. Account names are `access_token`, `refresh_token`, `device_id`, `sdk_token`, `vm_id`, `noise_host`, `identity_id`, and `access_token_saved_at`. `--status` and logs print `present` or `absent` only. Types that hold tokens redact `String(describing:)`, debug output, and reflection. The logger replaces known secret values of length 8 or more, `Authorization: Bearer ...`, `Bearer ...`, and `hatch_refresh:...` with `[redacted]`.
+
+## Kill switch
+
+The menu item **Kill Switch** and `UserDefaults` key `killSwitchActive` share one gate. The app installs that store at GUI and daemon start. Tests use an in-memory store and do not touch `UserDefaults`. While the switch is on, `CommandRegistry.run` returns `kill_switch_active: remote control is disabled` before the command runs, the supervisor disconnects, and reconnects are not started. Enabling the switch closes open PTY sessions. Disabling it leaves the link disconnected until Connect.
+
+## Menu bar
+
+`LSUIElement` is true and the process uses the accessory activation policy, so there is no Dock icon. The status item uses template SF Symbols: checkmark when connected, a circular arrow while connecting or reconnecting, a raised hand for the kill switch, a key when credentials are missing, and an empty circle when disconnected.
+
+Opening the menu rebuilds it from the current snapshot: state, VM id, uptime, commands executed, active PTY sessions, the kill switch, permission lines, **Import muse-auth credentials...**, **Connect**, **Disconnect**, **Launch at login**, and **Quit**.
+
+## Permissions
+
+Screen Recording is required for real captures and for window titles. Accessibility is required to post mouse and keyboard events and to read or change the accessibility tree. Automation is reported for System Events and is not required by the current command set.
+
+The commands never raise the system prompt; they return `permission_denied` when their own check fails. The menu and `--check-permissions` call `CGPreflightScreenCaptureAccess`, `AXIsProcessTrusted`, and `AEDeterminePermissionToAutomateTarget` against `com.apple.systemevents` with `askUserIfNeeded` false. Automation is `granted`, `missing`, or `unknown`. `unknown` covers a not-yet-determined consent (`errAEEventWouldRequireUserConsent`) and any other status, including a target that is not running. That check does not prompt, and it does not send an Apple event.
+
+Grant the privacy items in System Settings. The menu opens:
+
+- `x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture`
+- `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility`
+- `x-apple.systempreferences:com.apple.preference.security?Privacy_Automation`
+
+**Recheck permissions** rebuilds the menu. Restart the app after granting Screen Recording or Accessibility so the process picks up the new TCC state.
+
+The assembled app sets `NSScreenCaptureUsageDescription` and `NSAppleEventsUsageDescription`. There is no Accessibility usage string because the process does not call `AXIsProcessTrustedWithOptions`.
+
+## Launch at login
+
+**Launch at login** writes `~/Library/LaunchAgents/<bundle-id>.plist` and loads it with `launchctl bootstrap gui/<uid> <plist>`. Turning it off runs `launchctl bootout` for that plist and deletes the file. The plist is built with `PropertyListSerialization`. `Label` is the bundle identifier, `ProgramArguments` is the current bundle executable alone, and `RunAtLoad` is true. No extra arguments: login starts the menu-bar app, not `--run-daemon`. If bootstrap fails, the plist is removed. `launchctl` output is discarded. A failure is reported as `launchctl failed (<status>)`.
+
+`--install-launch-agent` and `--uninstall-launch-agent` do the same. `--dry-run` prints the destination path and does not write a file or call `launchctl`. It is valid only together with those two flags. Plist generation is pure; tests write only under a temporary directory.
+
+## Security model
+
+The app is not sandboxed. Commands run as the current user. `file.read` and `file.write` require an absolute path and have no path sandbox. `system.run` uses a reduced environment and a new session so a timeout can kill the process group. A paired Muse is a trusted operator of this Mac.
+
+The kill switch is checked inside `CommandRegistry.run`, before dispatch. Every command result is measured as a `link.result` JSON object. Anything over 256 KiB (`262144` bytes) is replaced with `result exceeds 256 KiB outbound cap` before framing. Producers aim for a 240 KiB (`245760` byte) budget so a real invoke id still fits. Tokens are not written to logs, status output, or `String(describing:)`. Import errors do not echo file contents.
+
 ## Commands
 
-Every command is registered in `CommandRegistry` and advertised in `commands_v2` on `link.register`. `platform` stays `macos` and `device_family` stays `mac`. Invalid parameters return `invalid_params: ...`. A missing display, window, or application returns `not_found: ...`.
+Every command is registered in `CommandRegistry` and advertised in `commands_v2` on `link.register`. `platform` stays `macos` and `device_family` stays `mac`. Invalid parameters return `invalid_params: ...`. A missing display, window, or application returns `not_found: ...`. With the kill switch on, every invoke returns `kill_switch_active: remote control is disabled` and the command body does not run.
+
+### system.run
+
+Required `command` is a non-empty shell line. Optional `cwd` defaults to the current user's home and must be an existing directory. Optional `timeout_ms` defaults to 120000 and is capped at 600000. The child is `/bin/bash` in a new session. Its environment is `HOME`, `USER`, `LOGNAME`, a fixed `PATH`, `LANG=C.UTF-8`, and `TMPDIR`. Each of stdout and stderr is clipped at 98304 bytes. The result is `stdout`, `stderr`, `exit_code`, `timed_out`, `truncated`, and `duration_ms`.
+
+### device.health
+
+No parameters. The result may include `version`, `hostname`, `uptime_s`, `load` (1, 5, and 15 minutes), `memory_mb` `{total, available}`, `disk_gb` `{total, free}`, `cpu` `{user, system, idle, nice}`, and `model` when it is not the fallback string `mac`.
 
 ### screen.capture
 
@@ -143,7 +209,7 @@ At most 16 sessions stay open. Another `terminal.open` returns `session_limit: a
 
 `terminal.read` takes `session_id` and optional `cursor`, `max_bytes`, and `wait_ms`. `cursor` is a monotonic byte offset into every byte the session has produced. Omit it to continue from the last `next_cursor` for that session, or from 0 when the session has never been read. `max_bytes` defaults to 65536 and is clamped to 96000. A non-positive value is `invalid_params`. `wait_ms` defaults to 0 and is clamped to 5000. A negative value is `invalid_params`. The call waits up to `wait_ms` for bytes past `cursor`.
 
-Each session keeps a 1 MiB ring buffer. The ring's produced offset only increases, so a cursor stays meaningful after old bytes are overwritten. `dropped_bytes` is the number of bytes before `cursor` that the ring no longer holds. `next_cursor` is the offset just after the returned chunk. Valid UTF-8 is returned as `data`. When the bytes are not valid UTF-8, the result has `data_base64` and `encoding` set to `base64`, and no `data` field. A trailing incomplete UTF-8 sequence is held back while more bytes are buffered or the stream is not at EOF. `eof` is true when the reader has seen the end of the stream and `next_cursor` has reached it. `running` is false and `exit_code` is set after the shell exits. An exited shell stays listed until `terminal.close`.
+Each session keeps a 1 MiB ring buffer. The ring's produced offset only increases, so a cursor stays meaningful after old bytes are overwritten. `dropped_bytes` is the number of bytes before `cursor` that the ring no longer holds. `next_cursor` is the offset just after the returned chunk. Valid UTF-8 is returned as `data` when the full `link.result` JSON stays within 240 KiB. Bytes that are not valid UTF-8 use `data_base64` and `encoding` `base64`, with no `data` field. Control bytes are valid UTF-8 and JSON-escape as `\u00XX` (six bytes each), so a 96 KiB control-heavy chunk is switched to `data_base64` when that encoding fits and text does not. If neither encoding of the whole chunk fits, the returned prefix is shortened on a UTF-8 boundary, `next_cursor` advances only by the bytes in that prefix, and the session read cursor is rewound to the same point so the next read does not skip. A full-chunk encoding change keeps the original `next_cursor`. If nothing fits, the read is rewound and the result is `result exceeds 256 KiB outbound cap`. A trailing incomplete UTF-8 sequence is held back while more bytes are buffered or the stream is not at EOF. `eof` is true when the reader has seen the end of the stream and `next_cursor` has reached it. `running` is false and `exit_code` is set after the shell exits. An exited shell stays listed until `terminal.close`.
 
 `terminal.resize` sets the size with `ioctl(TIOCSWINSZ)` and sends `SIGWINCH` to the foreground process group.
 
@@ -153,7 +219,7 @@ Each session keeps a 1 MiB ring buffer. The ring's produced offset only increase
 
 `terminal.list` returns `sessions` for shells that are running and for shells that have exited and have not been closed. Each item has `session_id`, `pid`, `running`, `exit_code`, `cols`, `rows`, `buffered_bytes`, and `next_cursor`. In this list, `next_cursor` is the total number of bytes produced, not the saved read cursor.
 
-A `terminal.read` chunk is at most 96000 bytes so the JSON result of a normal read stays under the 256 KiB `/link-control` outbound cap (`262144` bytes). The link layer rejects a frame that still exceeds that cap.
+A `terminal.read` chunk is at most 96000 bytes. ASCII text at that size stays under the 256 KiB `/link-control` outbound cap (`262144` bytes). Control-heavy text does not, so the producer switches to base64 or shrinks the chunk before the result is framed. `CommandRegistry` still replaces any result whose `link.result` JSON exceeds 262144 bytes. The link layer does the same if a frame is still too large.
 
 ### file.read and file.write
 
@@ -184,29 +250,36 @@ An abandoned partial is removed when a write restarts at offset 0, when the hash
 
 Quartz global points use the top-left of the primary display as origin and increase y downward. AppKit points use the bottom-left of that same display and increase y upward. Displays may have negative origins and different backing scales. Image pixels are relative to `logical_bounds` of one capture: pixel `(0, 0)` is the top-left of that rect. After a budget downscale, convert with `image_to_logical_scale` (encoded pixels per point), not with the pre-scale `scale_factor`.
 
-## Permissions
-
-Screen Recording is required for real captures and for window titles. Accessibility is required to post mouse and keyboard events and to read or change the accessibility tree (`ui.tree`, `ui.action`). The commands never raise the system prompt; they return `permission_denied` when the check fails. The assembled app includes `NSScreenCaptureUsageDescription`. Grant both in System Settings, Privacy & Security, then restart the app.
-
 ## Build, test, sign
 
-Requirements: Swift 6, macOS 14 or newer.
+Requirements: Swift 6, macOS 14 or newer. Apple system frameworks only. No third-party packages.
 
 ```bash
 swift test
-swift run MuseMacControl --version
-swift run MuseMacControl --health
+swift build
 ./scripts/build-app.sh
+codesign --verify --deep --strict dist/MuseMacControl.app
 ```
 
-`scripts/build-app.sh` runs `swift build`, writes `dist/MuseMacControl.app` (`LSUIElement` so it stays out of the Dock), and checks the signature with `codesign --verify --deep --strict`.
+`scripts/build-app.sh` runs `swift build -c "$BUILD_CONFIG"`, writes `dist/MuseMacControl.app`, and checks the signature with `codesign --verify --deep --strict`. `LSUIElement` is true. `LSMinimumSystemVersion` is 14.0. `CFBundleShortVersionString` is 0.2.0 and `CFBundleVersion` is 2. `APP_SIGN_IDENTITY` wins when set. Otherwise the script takes the first `Apple Development` identity from `security find-identity -v -p codesigning`, and falls back to an ad-hoc signature (`-`) when the machine has none. Copy `dist/MuseMacControl.app` to `/Applications` or run it from `dist`. Developer ID signing and notarization are not part of this script.
 
-The app binary accepts:
+## CLI
 
-- `--version` — print the version and exit
-- `--health` — print `device.health` JSON and exit
-- `--headless` — stay running without a status item
-- no flag — menu-bar mode
+One command per invocation. An unknown flag, a second command, or `--dry-run` without install or uninstall prints usage on stderr and exits 2. `--import-auth` without a path does the same. Import failure and launch-agent failure exit 1. The flags below exit 0. None of them print token values.
+
+| Flag | Effect |
+| --- | --- |
+| *(none)* | Menu-bar app. Connects when credentials exist and the kill switch is off. |
+| `--version` | Print `0.2.0`. |
+| `--health` | Print `device.health` JSON. |
+| `--status` | Redacted credential fields (`present` / `absent`, or `credentials: absent`), whether the launch-agent plist exists, and the three permission states. |
+| `--check-permissions` | Print `screen_recording`, `accessibility`, and `automation`. |
+| `--help`, `-h` | Print usage. |
+| `--import-auth <path>` | Import that muse-auth state file into the Keychain. |
+| `--install-launch-agent` | Write and bootstrap the login plist. Add `--dry-run` to print the plan only. |
+| `--uninstall-launch-agent` | Bootout and delete the login plist. Add `--dry-run` to print the plan only. |
+| `--run-daemon` | Headless connection loop, no menu. Exits 0 on SIGTERM or SIGINT after stopping the link and closing PTY sessions. |
+| `--headless` | Stay running with no menu and no connection loop. |
 
 ## Configuration
 
@@ -219,10 +292,17 @@ The app binary accepts:
 
 Point `MUSE_GADGET_SDK_PATH` at the `linux/src` directory of a Muse gadget SDK checkout (the directory that contains the `musegadget` package) to run the initiator against that tree's `NoiseXXResponder`. The test never embeds a home directory. `python3` on `PATH` must be able to import `cryptography`.
 
-Connection parameters (API base URL, Noise host, VM id, bearer tokens) are passed into `MuseAPIClient` and `LinkSessionConfig` by the caller. Nothing in this repository stores them.
+The HTTP API base URL is `https://api.muse.ai` unless a caller of `MuseAPIClient` passes another one. The running app does not. Noise host, VM id, and tokens come from the Keychain after an explicit import, then from `fetch_vms` and the default Noise host.
 
-## Roadmap
+## Known limitations
 
-- Persist pairing state and run `LinkSession` from the menu-bar app, with the 2s–60s reconnect loop already implemented in the library.
-- Add a launchd agent.
-- Developer ID signing and notarization. Ad-hoc and Apple Development signing are enough for local builds.
+These are not verified by the automated suite or by the local smoke checks:
+
+- A live VM WebSocket, Noise handshake, and `link.invoke` against Muse.
+- The system TCC prompt UI and a grant that sticks after restart.
+- A Keychain access prompt. The suite uses an in-memory credential backend. `--status` on a machine with no items for this service only looks up missing items.
+- A real LaunchAgent install. Tests write a temporary directory. `--dry-run` does not call `launchctl`.
+- Automation stays `unknown` until System Events has a stored decision, and a stopped System Events process can also report `unknown`.
+- Developer ID signing and notarization.
+
+`gadget_node_id` and `phone_device_id` in a muse-auth state file are not imported. A parent directory that is itself a symlink is followed by the kernel; the state file itself must not be a symlink.

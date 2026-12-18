@@ -32,6 +32,19 @@ public func encodeLinkControlJSON(_ value: JSONValue) throws -> Data {
     try encodeLinkControlPayload(try value.jsonData())
 }
 
+/// Replaces a `link.result` that would not frame. The replacement is a short structured error.
+public func boundedLinkResult(_ message: [String: JSONValue]) -> [String: JSONValue] {
+    if let data = try? JSONValue.object(message).jsonData(), data.count <= MuseLimits.linkControlMaxOutboundBytes {
+        return message
+    }
+    return [
+        "method": .string("link.result"),
+        "id": message["id"] ?? .string(""),
+        "ok": .bool(false),
+        "error": .string("result exceeds 256 KiB outbound cap"),
+    ]
+}
+
 /// A keepalive is a frame whose length prefix is zero.
 public func encodeLinkControlKeepalive() -> Data {
     Data(count: 4)

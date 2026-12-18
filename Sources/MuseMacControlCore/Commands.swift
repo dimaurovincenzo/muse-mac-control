@@ -69,6 +69,13 @@ public enum CommandRegistry {
     }
 
     public static func run(command: String, params: [String: JSONValue], timeoutMS: Int?) -> CommandResult {
+        if KillSwitch.shared.isActive() {
+            return .failure(killSwitchError)
+        }
+        return OutboundBudget.enforce(dispatch(command: command, params: params, timeoutMS: timeoutMS))
+    }
+
+    private static func dispatch(command: String, params: [String: JSONValue], timeoutMS: Int?) -> CommandResult {
         if let result = runPlatformCommand(command: command, params: params, timeoutMS: timeoutMS) {
             return result
         }

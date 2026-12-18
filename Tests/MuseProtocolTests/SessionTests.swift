@@ -79,6 +79,88 @@ struct SessionTests {
         let registered = await session.registeredAt
         #expect(registered != nil)
     }
+
+    @Test func stopAndReconnectNowSkipBackoff() async throws {
+        let counter = CountBox()
+        let signals = AttemptSignals()
+        let blockedIn = InMemoryQueue()
+        let blockedOut = InMemoryQueue()
+        let blocked = QueueTransport(incoming: blockedIn, outgoing: blockedOut)
+        let description = DeviceDescription(
+            nodeID: "mac-abcdef",
+            displayName: "Test Mac",
+            version: museMacControlVersion,
+            platform: "macos",
+            deviceFamily: "mac",
+            modelID: "mac",
+            isWakeupSupported: false,
+            commandsV2: [:]
+        )
+        let config = LinkSessionConfig(
+            noiseHost: "gw.example",
+            vmID: "vm",
+            authorizationToken: "test-token",
+            device: description,
+            connector: { _, _ in
+                let attempt = await counter.increment()
+                signals.signal(attempt)
+                if attempt == 1 { throw LinkError.closed }
+                return blocked
+            }
+        )
+        let session = LinkSession(config: config) { _, _, _ in [:] }
+        let task = Task { await session.run() }
+        let first = try await withTimeout(2) { await signals.next() }
+        #expect(first == 1)
+        await session.reconnectNow()
+        let second = try await withTimeout(1) { await signals.next() }
+        #expect(second == 2)
+        await session.stop()
+        let outcome = try await withTimeout(2) { await task.value }
+        #expect(outcome == .stopped)
+        #expect(String(describing: config) == "LinkSessionConfig(redacted)")
+        #expect(!String(reflecting: config).contains("test-token"))
+    }
+}
+
+private actor CountBox {
+    private var value = 0
+    func increment() -> Int {
+        value += 1
+        return value
+    }
+}
+
+private final class AttemptSignals: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Int] = []
+    private var waiters: [CheckedContinuation<Int, Never>] = []
+
+    func signal(_ value: Int) {
+        lock.lock()
+        if waiters.isEmpty {
+            values.append(value)
+            lock.unlock()
+            return
+        }
+        let waiter = waiters.removeFirst()
+        lock.unlock()
+        waiter.resume(returning: value)
+    }
+
+    func next() async -> Int {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if values.isEmpty {
+                waiters.append(continuation)
+                lock.unlock()
+            } else {
+                let value = values.removeFirst()
+                lock.unlock()
+                continuation.resume(returning: value)
+            }
+        }
+    }
 }
 
 private func serveFakeVM(_ transport: QueueTransport) async throws {
