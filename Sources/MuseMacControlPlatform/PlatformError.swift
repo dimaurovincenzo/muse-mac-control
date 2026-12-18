@@ -5,6 +5,7 @@ public enum PlatformError: Error, Equatable, Sendable {
     case unsupportedFormat(String)
     case invalidParams(String)
     case notFound(String)
+    case sessionLimit(String)
     case failed(String)
     case timedOut
     case staleRef(String)
@@ -33,6 +34,8 @@ public enum PlatformError: Error, Equatable, Sendable {
             return "invalid_params: \(detail)"
         case .notFound(let what):
             return "not_found: \(what)"
+        case .sessionLimit(let detail):
+            return "session_limit: \(detail)"
         case .failed(let detail):
             return "failed: \(detail)"
         case .timedOut:

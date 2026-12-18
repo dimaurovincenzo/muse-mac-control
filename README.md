@@ -9,13 +9,13 @@ The default bundle identifier is `io.musemaccontrol.app`. Override it with `APP_
 | Target | Role |
 | --- | --- |
 | `MuseProtocol` | Noise XX, protobuf wire codec, chunking, `/link-control`, WebSocket `LinkSession`, Muse HTTP client |
-| `MuseMacControlPlatform` | ScreenCaptureKit, CGEvent, Carbon key layout, NSWorkspace, Accessibility |
+| `MuseMacControlPlatform` | ScreenCaptureKit, CGEvent, Carbon key layout, NSWorkspace, Accessibility, PTY sessions, file IO |
 | `MuseMacControlCore` | `commands_v2` registry and command dispatch |
 | `MuseMacControlApp` | Menu-bar shell and CLI flags |
 | `MuseProtocolTests` | Protocol and command tests, including an optional Python interop check |
-| `MuseMacControlPlatformTests` | Coordinate mapping, image budget, input planning, accessibility snapshots, live window and app lists |
+| `MuseMacControlPlatformTests` | Coordinate mapping, image budget, input planning, accessibility snapshots, live window and app lists, PTY sessions, file IO |
 
-`system.run` executes a shell on this Mac. `input.mouse` and `input.keyboard` post events into the current session. Treat a paired Muse as a trusted operator.
+`system.run` executes a shell on this Mac. `terminal.*` keeps PTY sessions. `file.read` and `file.write` follow the Muse gadget SDK file contract and run as the current user on absolute paths. `input.mouse` and `input.keyboard` post events into the current session. Treat a paired Muse as a trusted operator.
 
 ## Commands
 
@@ -131,6 +131,55 @@ An action that the element does not list returns `action_unsupported`. An attrib
 
 The Accessibility check is the same as `ui.tree`: after parameter validation, `permission_denied: accessibility` when the process is not trusted, and no prompt.
 
+### terminal.open, terminal.write, terminal.read, terminal.resize, terminal.signal, terminal.close, terminal.list
+
+Persistent PTY sessions. The child is started with `posix_openpt`, `setsid`, and `TIOCSCTTY`, so it is a new session leader and the slave is its controlling terminal. File descriptors other than 0, 1, and 2 are closed before `exec`. `TERM` defaults to `xterm-256color`. The rest of the environment is the current process environment, with `LANG` and `PATH` filled in when they are empty. `env` is merged on top of that. `system.run` uses a smaller environment.
+
+At most 16 sessions stay open. Another `terminal.open` returns `session_limit: at most 16 open sessions`. An unknown `session_id` returns `not_found: session`. Bad types or ranges return `invalid_params`.
+
+`terminal.open` takes optional `shell` (absolute path; default `$SHELL`, otherwise `/bin/zsh`), `args` (default `["-l"]`), `cwd` (default the process working directory), `env` (string to string), `cols` (default 120), and `rows` (default 40). `cols` and `rows` are 1 through 1024. The result is `session_id`, `pid`, `shell`, `cwd`, `cols`, and `rows`.
+
+`terminal.write` takes `session_id` and either `data` (UTF-8) or `data_base64`, not both. Partial writes are retried. Decoded input is capped at 1 MiB. The result is `bytes_written`.
+
+`terminal.read` takes `session_id` and optional `cursor`, `max_bytes`, and `wait_ms`. `cursor` is a monotonic byte offset into every byte the session has produced. Omit it to continue from the last `next_cursor` for that session, or from 0 when the session has never been read. `max_bytes` defaults to 65536 and is clamped to 96000. A non-positive value is `invalid_params`. `wait_ms` defaults to 0 and is clamped to 5000. A negative value is `invalid_params`. The call waits up to `wait_ms` for bytes past `cursor`.
+
+Each session keeps a 1 MiB ring buffer. The ring's produced offset only increases, so a cursor stays meaningful after old bytes are overwritten. `dropped_bytes` is the number of bytes before `cursor` that the ring no longer holds. `next_cursor` is the offset just after the returned chunk. Valid UTF-8 is returned as `data`. When the bytes are not valid UTF-8, the result has `data_base64` and `encoding` set to `base64`, and no `data` field. A trailing incomplete UTF-8 sequence is held back while more bytes are buffered or the stream is not at EOF. `eof` is true when the reader has seen the end of the stream and `next_cursor` has reached it. `running` is false and `exit_code` is set after the shell exits. An exited shell stays listed until `terminal.close`.
+
+`terminal.resize` sets the size with `ioctl(TIOCSWINSZ)` and sends `SIGWINCH` to the foreground process group.
+
+`terminal.signal` accepts `SIGINT`, `SIGTERM`, `SIGKILL`, `SIGHUP`, `SIGTSTP`, and `SIGCONT`. The signal is sent with `kill(-pgid, sig)`. `pgid` is the foreground group from `tcgetpgrp` on the master when that call returns a group. Otherwise it is the shell pid, which is the session process group. The result includes `pgid`.
+
+`terminal.close` sends `SIGTERM` to the shell group, the foreground group, and known descendant processes, waits 500 ms, then sends `SIGKILL` if the shell is still alive. It closes the master fd, reaps the child, and removes the session. The same cleanup runs when the app terminates. The result is `session_id`, `pid`, `signaled` (`SIGTERM`, `SIGKILL`, or `none`), `killed`, `exit_code`, and `closed: true`.
+
+`terminal.list` returns `sessions` for shells that are running and for shells that have exited and have not been closed. Each item has `session_id`, `pid`, `running`, `exit_code`, `cols`, `rows`, `buffered_bytes`, and `next_cursor`. In this list, `next_cursor` is the total number of bytes produced, not the saved read cursor.
+
+A `terminal.read` chunk is at most 96000 bytes so the JSON result of a normal read stays under the 256 KiB `/link-control` outbound cap (`262144` bytes). The link layer rejects a frame that still exceeds that cap.
+
+### file.read and file.write
+
+These match the Muse gadget SDK `file.read` and `file.write` fields and also accept the aliases below. `path` must be absolute. A relative path, a negative offset, invalid base64, or a chunk larger than 64 KiB (`65536` bytes) returns `invalid_params`. A missing file returns `not_found: file`. A directory returns `failed: path is a directory`. The commands run as the current user. There is no path sandbox.
+
+`file.read` requires `path`. Optional `offset` defaults to 0. Optional `limit` (SDK name) and `max_bytes` (alias) mean the same thing: how many bytes to return. The default is 65536. The hard cap is 65536, so base64 plus JSON stays under the 256 KiB outbound cap. When both names are present, the smaller value is used and then capped. The SDK fields are `path`, `size`, `offset`, `next_offset`, `eof`, and `data_b64`. Aliases on the same result are `total_size` (same as `size`), `bytes_read`, and `data_base64` (same bytes as `data_b64`). `sha256` is the lowercase hex SHA-256 of the returned chunk, not of the whole file. `eof` is true when `next_offset` is at or past the file size. Call again with `offset` set to `next_offset` until `eof`.
+
+`file.write` requires `path` and chunk bytes in `data_b64` (SDK name) or `data_base64` (alias). If both are present they must be the same string. The decoded chunk is at most 64 KiB. Optional fields:
+
+| Field | Meaning |
+| --- | --- |
+| `offset` | Byte offset of this chunk. Default 0. Must equal the bytes already stored in the partial file. |
+| `final` | SDK: true on the last chunk. See the omitted-`final` rule below. |
+| `sha256` | Hex SHA-256 of the whole file, checked only on the final chunk. Comparison ignores case. Alias: `expected_sha256`. If both are set they must match, ignoring case. |
+| `create_parents` | Create missing parent directories on a write at offset 0. Default false. Alias: `create_dirs`. The two names must not disagree. |
+| `overwrite` | Replace an existing target. Default true. |
+| `mode` | POSIX permission bits for the written file: an integer from 0 to 0777, or an octal string such as `"644"` or `"0644"`. |
+
+Offset 0 starts a new upload. It creates or truncates a hidden partial in the same directory as the target, named `.<filename>.musemaccontrol-partial`, which discards an abandoned partial from an earlier attempt. Later chunks append to that partial. A chunk whose `offset` is not the current partial size returns `invalid_params: expected offset N, got M`. A non-final result is `path`, `received`, and `complete: false`.
+
+On the final chunk the partial file is hashed. If `sha256` / `expected_sha256` is present and does not match, the partial is deleted and the result is `failed: sha256 mismatch; write discarded`. If the target already exists and `overwrite` is false, the partial is deleted and the result is `failed: file exists and overwrite is false`. Otherwise `rename` replaces the target in the same directory. The success result is `path`, `size`, `sha256`, and `complete: true`.
+
+If `final` is omitted on a write at offset 0, that write is treated as final, so a one-shot full-file write is atomic. If `final` is omitted on a later chunk, the chunk is not final. Explicit `final: false` at offset 0 starts a multi-chunk upload. There is no extra append mode.
+
+An abandoned partial is removed when a write restarts at offset 0, when the hash does not match, or when overwrite is refused. Nothing else scans for leftover partials.
+
 ## Coordinates
 
 Quartz global points use the top-left of the primary display as origin and increase y downward. AppKit points use the bottom-left of that same display and increase y upward. Displays may have negative origins and different backing scales. Image pixels are relative to `logical_bounds` of one capture: pixel `(0, 0)` is the top-left of that rect. After a budget downscale, convert with `image_to_logical_scale` (encoded pixels per point), not with the pre-scale `scale_factor`.
@@ -175,5 +224,5 @@ Connection parameters (API base URL, Noise host, VM id, bearer tokens) are passe
 ## Roadmap
 
 - Persist pairing state and run `LinkSession` from the menu-bar app, with the 2s–60s reconnect loop already implemented in the library.
-- Add file commands and a launchd agent.
+- Add a launchd agent.
 - Developer ID signing and notarization. Ad-hoc and Apple Development signing are enough for local builds.

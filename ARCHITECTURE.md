@@ -16,6 +16,8 @@ flowchart LR
         Input["CGEvent and Carbon"]
         Apps["NSWorkspace windows and apps"]
         AX["Accessibility tree and actions"]
+        PTY["PTY sessions"]
+        Files["File read and write"]
     end
     subgraph protocol [MuseProtocol]
         API["MuseAPIClient"]
@@ -31,6 +33,8 @@ flowchart LR
     Registry --> Input
     Registry --> Apps
     Registry --> AX
+    Registry --> PTY
+    Registry --> Files
     Session --> Noise
     Noise --> Frames
     Session --> Control
@@ -63,6 +67,8 @@ flowchart LR
 | Command output | 96 KiB (`98304` bytes) per stream | `system.run`, with `truncated: true` |
 | Screenshot binary | 170 KiB (`174080` bytes) | `ImageBudgetEncoder` before base64 |
 | `ui.tree` result JSON | 200000 bytes, caller default 180000 | UTF-8 size of `{"ok":true,"payload":...}` in `AXTreeEngine`. Requested `max_bytes` above 200000 is clamped. 200000 is below 220000, so `method` and `id` on `link.result` still fit under 256 KiB |
+| `terminal.read` data | 96000 bytes | `max_bytes` is clamped here. An ASCII chunk plus JSON stays under the 256 KiB outbound cap |
+| `file.read` / `file.write` chunk | 64 KiB (`65536` bytes) | Decoded chunk cap. `file.read` repeats the bytes in `data_b64` and `data_base64`; both fields plus JSON stay under 256 KiB |
 
 96 KiB per stream is what keeps a normal `link.result` under the 256 KiB cap after JSON framing. A screenshot is capped at 170 KiB of image bytes so that base64 (about 4/3) plus the JSON fields stay under the same 256 KiB cap. The encoder drops JPEG quality along a fixed ladder, then scales the bitmap down uniformly, and repeats. PNG does not use the quality ladder. If a result still does not fit, the session sends a short `ok: false` error instead of the oversized payload.
 
@@ -78,7 +84,27 @@ Quartz global points and AppKit points share the primary display but not the ori
 
 `MuseMacControlPlatform` is the only target that imports ScreenCaptureKit, AppKit, ApplicationServices, and Carbon. It also imports `MuseProtocol` so an accessibility snapshot can be encoded as `JSONValue`. It captures images, plans CGEvents without posting them until a caller asks, lists windows, launches or activates applications, and reads or performs Accessibility actions. Planning and coordinate conversion do not require TCC. Accessibility calls run off the main thread. `NSWorkspace` lookups stay on the main thread.
 
-`MuseMacControlCore` depends on `MuseProtocol` and `MuseMacControlPlatform`. It owns the command schemas and dispatches `system.run`, `device.health`, `screen.capture`, `input.mouse`, `input.keyboard`, `window.list`, `app.list`, `app.launch`, `app.activate`, `ui.tree`, and `ui.action`. `macDeviceDescription` fills the wire fields the VM already understands: `platform = "macos"`, `device_family = "mac"`.
+`MuseMacControlCore` depends on `MuseProtocol` and `MuseMacControlPlatform`. It owns the command schemas and dispatches `system.run`, `device.health`, `screen.capture`, `input.mouse`, `input.keyboard`, `window.list`, `app.list`, `app.launch`, `app.activate`, `ui.tree`, `ui.action`, `terminal.open`, `terminal.write`, `terminal.read`, `terminal.resize`, `terminal.signal`, `terminal.close`, `terminal.list`, `file.read`, and `file.write`. `macDeviceDescription` fills the wire fields the VM already understands: `platform = "macos"`, `device_family = "mac"`.
+
+## Terminal sessions
+
+`TerminalSessions` is a lock-protected manager. `terminal.open` allocates a PTY with `posix_openpt` (`O_NOCTTY`, so the parent does not adopt the slave), then `fork` and `exec`. The child calls `setsid`, `ioctl(TIOCSCTTY)`, and `dup2` onto 0, 1, and 2, closes other descriptors, and resets signals before `execve`. The default shell is an absolute `$SHELL`, or `/bin/zsh`. Default args are `["-l"]`. The environment is the process environment plus `TERM=xterm-256color` unless the caller overrides it. `system.run` does not inherit that environment.
+
+At most 16 sessions exist. The 17th open returns `session_limit`. Each session has a reader thread and a 1 MiB ring. The ring records a monotonic produced offset. `terminal.read` `cursor` addresses that offset. An omitted cursor continues from the previous `next_cursor` for the session, or 0. Bytes overwritten before `cursor` are reported as `dropped_bytes` and are not returned. `max_bytes` defaults to 65536 and is clamped to 96000. `wait_ms` defaults to 0 and is clamped to 5000. UTF-8 text is returned in `data`. Invalid UTF-8 is returned as `data_base64` with `encoding` `base64`. An incomplete sequence at the end of a chunk is held back while more output is buffered.
+
+`terminal.signal` sends the signal to the foreground process group from `tcgetpgrp(master)`. If that call does not return a group, the signal goes to the shell's process group (`kill(-pid, sig)`, because `setsid` makes the pid the process group id). Accepted names are `SIGINT`, `SIGTERM`, `SIGKILL`, `SIGHUP`, `SIGTSTP`, and `SIGCONT`. `terminal.resize` uses `TIOCSWINSZ` and then `SIGWINCH` to that same group.
+
+`terminal.close` sends `SIGTERM`, waits 500 ms, then `SIGKILL` if needed, closes the master, reaps the child with `waitpid`, and drops the session. A shell that exits on its own stays in `terminal.list` with `exit_code` until `terminal.close`. In that list, `next_cursor` is the produced high-water mark. App termination and `atexit` close every session.
+
+On macOS a non-blocking read of the master can keep returning `EAGAIN` after the child has become a zombie, and `poll` can report `POLLHUP` while the slave is still open. The reader treats a zero read or `EIO` as EOF and also calls `waitpid(WNOHANG)` while idle, so `running` and `exit_code` update after the shell exits.
+
+## File operations
+
+`file.read` and `file.write` use the Muse gadget SDK names and the aliases `max_bytes`, `data_base64`, `expected_sha256`, and `create_dirs`. Paths are absolute. The decoded chunk cap is 64 KiB so the base64 JSON result stays under the 256 KiB `/link-control` outbound limit.
+
+`file.read` returns `path`, `size`, `offset`, `next_offset`, `eof`, `data_b64`, plus `total_size`, `bytes_read`, `data_base64`, and `sha256`. `sha256` covers the returned chunk only.
+
+`file.write` stores chunks in `.<filename>.musemaccontrol-partial` beside the target. Offset 0 truncates that partial, which also drops an abandoned upload. Each later `offset` must equal the bytes already in the partial. On the final chunk the partial is hashed, checked against `sha256` or `expected_sha256` when one was sent, and `rename`d over the target. A hash mismatch or `overwrite: false` when the target exists deletes the partial and returns `failed`. If `final` is omitted and `offset` is 0, the write is final, so a single-chunk upload is atomic. If `final` is omitted on a later chunk, the chunk is not final. There is no separate append mode. Leftover partials are not garbage-collected except by a new upload at offset 0, a hash mismatch, or an overwrite refusal.
 
 `MuseMacControlApp` is a shell. It does not open a socket and it does not embed a token. A later phase will own the pairing file and call `LinkSession.run()`.
 

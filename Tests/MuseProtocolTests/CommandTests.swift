@@ -119,6 +119,41 @@ struct CommandTests {
         #expect(unknown.error == "unsupported command: nope")
     }
 
+    @Test func registryAdvertisesPhase4Commands() {
+        let names = [
+            "terminal.open", "terminal.write", "terminal.read", "terminal.resize",
+            "terminal.signal", "terminal.close", "terminal.list",
+            "file.read", "file.write",
+        ]
+        let specs = CommandRegistry.specs()
+        let device = macDeviceDescription(nodeID: "mac-test", displayName: "Test Mac")
+        for name in names {
+            #expect(specs[name] != nil)
+            #expect(device.commandsV2[name] == specs[name])
+        }
+        #expect(specs["system.run"] != nil)
+        #expect(specs["device.health"] != nil)
+        #expect(specs["ui.tree"] != nil)
+        #expect(specs["ui.action"] != nil)
+        let unknown = CommandRegistry.run(command: "nope", params: [:], timeoutMS: nil)
+        #expect(unknown.error == "unsupported command: nope")
+        let relative = CommandRegistry.run(
+            command: "file.read",
+            params: ["path": .string("relative")],
+            timeoutMS: nil
+        )
+        #expect(relative.error == "invalid_params: path must be an absolute path")
+        let listed = CommandRegistry.run(command: "terminal.list", params: [:], timeoutMS: nil)
+        #expect(listed.ok)
+        #expect(listed.payload["sessions"]?.arrayValue != nil)
+        let missing = CommandRegistry.run(
+            command: "terminal.write",
+            params: ["session_id": .string("missing-session"), "data": .string("x")],
+            timeoutMS: nil
+        )
+        #expect(missing.error == "not_found: session")
+    }
+
     @Test func phase2CommandsRejectInvalidParamsWithoutSideEffects() throws {
         let badFormat = CommandRegistry.run(
             command: "screen.capture",

@@ -4,7 +4,7 @@ import MuseMacControlPlatform
 import MuseProtocol
 
 func platformCommandSpecs() -> [String: JSONValue] {
-    [
+    var specs: [String: JSONValue] = [
         "screen.capture": .object([
             "description": .string(
                 "Capture a display, window, or Quartz crop. JPEG, PNG, or WebP, at most 170 KiB."
@@ -146,6 +146,10 @@ func platformCommandSpecs() -> [String: JSONValue] {
             "timeout_ms": .int(30_000),
         ]),
     ]
+    for (name, spec) in terminalAndFileCommandSpecs() {
+        specs[name] = spec
+    }
+    return specs
 }
 
 func runPlatformCommand(command: String, params: [String: JSONValue], timeoutMS: Int?) -> CommandResult? {
@@ -168,6 +172,11 @@ func runPlatformCommand(command: String, params: [String: JSONValue], timeoutMS:
         return uiTreeCommand(params: params, timeoutMS: timeoutMS)
     case "ui.action":
         return uiActionCommand(params: params, timeoutMS: timeoutMS)
+    case "terminal.open", "terminal.write", "terminal.read", "terminal.resize",
+        "terminal.signal", "terminal.close", "terminal.list":
+        return runTerminalCommand(command: command, params: params)
+    case "file.read", "file.write":
+        return runFileCommand(command: command, params: params)
     default:
         return nil
     }
@@ -193,7 +202,7 @@ func captureResultPayload(_ capture: CaptureImage) -> [String: JSONValue] {
     return payload
 }
 
-private func field(_ type: String, _ description: String) -> JSONValue {
+func field(_ type: String, _ description: String) -> JSONValue {
     .object([
         "type": .string(type),
         "description": .string(description),
@@ -618,6 +627,14 @@ func optionalDouble(_ params: [String: JSONValue], _ key: String) throws -> Doub
 
 private func requiredDouble(_ params: [String: JSONValue], _ key: String) throws -> Double? {
     try optionalDouble(params, key)
+}
+
+func optionalBool(_ params: [String: JSONValue], _ key: String) throws -> Bool? {
+    guard let value = params[key] else { return nil }
+    guard let flag = value.bool else {
+        throw PlatformError.invalidParams("\(key) must be a boolean")
+    }
+    return flag
 }
 
 func optionalInt(_ params: [String: JSONValue], _ key: String) throws -> Int? {

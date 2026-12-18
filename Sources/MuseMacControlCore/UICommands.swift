@@ -265,14 +265,6 @@ private func optionalWindowIndex(_ params: [String: JSONValue]) throws -> Int? {
     return value
 }
 
-private func optionalBool(_ params: [String: JSONValue], _ key: String) throws -> Bool? {
-    guard let value = params[key] else { return nil }
-    guard let flag = value.bool else {
-        throw PlatformError.invalidParams("\(key) must be a boolean")
-    }
-    return flag
-}
-
 private func blankToNil(_ value: String?) -> String? {
     guard let value, !value.isEmpty else { return nil }
     return value

@@ -63,6 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.runModal()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        closeAllTerminalSessions()
+    }
+
     @objc private func quit() {
         NSApp.terminate(nil)
     }
