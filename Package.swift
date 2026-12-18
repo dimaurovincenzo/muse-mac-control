@@ -40,7 +40,10 @@ let package = Package(
     ],
     targets: [
         .target(name: "MuseProtocol"),
-        .target(name: "MuseMacControlPlatform"),
+        .target(
+            name: "MuseMacControlPlatform",
+            dependencies: ["MuseProtocol"]
+        ),
         .target(
             name: "MuseMacControlCore",
             dependencies: ["MuseProtocol", "MuseMacControlPlatform"]

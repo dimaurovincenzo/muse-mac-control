@@ -26,6 +26,18 @@ public enum AppControl {
     }
 
     @MainActor
+    public static func frontmost() -> AppInfo? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        return info(app)
+    }
+
+    @MainActor
+    public static func lookup(pid: Int32?, bundleID: String?, name: String?) -> AppInfo? {
+        guard let app = find(pid: pid, bundleID: bundleID, name: name) else { return nil }
+        return info(app)
+    }
+
+    @MainActor
     public static func resolve(bundleID: String?, name: String?, path: String?) throws -> URL {
         if let path, !path.isEmpty {
             let url = URL(fileURLWithPath: path)

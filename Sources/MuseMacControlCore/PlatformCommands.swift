@@ -96,6 +96,55 @@ func platformCommandSpecs() -> [String: JSONValue] {
                 "app_name": field("string", "Application name."),
             ]),
         ]),
+        "ui.tree": .object([
+            "description": .string(
+                "Compact accessibility tree for one app or window. Requires Accessibility. Payload stays under 200000 bytes."
+            ),
+            "required": .object([:]),
+            "optional": .object([
+                "pid": field("integer", "Process id. Default: the frontmost app."),
+                "bundle_id": field("string", "Bundle id. Do not combine with pid or app_name."),
+                "app_name": field("string", "Application name. Do not combine with pid or bundle_id."),
+                "window_title": field("string", "Case-insensitive title substring. Do not combine with window_index."),
+                "window_index": field("integer", "0-based AXWindow among the application's children."),
+                "max_depth": field("integer", "Deepest level. The root is level 1. Default 6, max 12."),
+                "max_nodes": field("integer", "Maximum nodes. Default 250, max 600."),
+                "max_bytes": field("integer", "Max UTF-8 result bytes. Default 180000, clamped to 200000."),
+                "interactive_only": field("boolean", "Keep interactive elements and prune empty containers."),
+                "focused_only": field("boolean", "Return only the focused element."),
+                "timeout_ms": field("integer", "Traversal deadline. Default 8000, max 30000."),
+            ]),
+            "timeout_ms": .int(30_000),
+        ]),
+        "ui.action": .object([
+            "description": .string(
+                "Accessibility action on a ref, a query match, or the focused element. Requires Accessibility."
+            ),
+            "required": .object([
+                "action": field(
+                    "string",
+                    "press, raise, confirm, cancel, show_menu, focus, set_value, move_window, resize_window, or perform."
+                ),
+            ]),
+            "optional": .object([
+                "pid": field("integer", "Process id. Default: the frontmost app."),
+                "bundle_id": field("string", "Bundle id. Do not combine with pid or app_name."),
+                "app_name": field("string", "Application name. Do not combine with pid or bundle_id."),
+                "window_title": field("string", "Limit the search to one window. Do not combine with window_index."),
+                "window_index": field("integer", "0-based AXWindow among the application's children."),
+                "ref": field("string", "Path from ui.tree, such as w0/c2/b1. Do not combine with query or focused."),
+                "query": field("object", "role, title, title_contains, identifier, and index."),
+                "focused": field("boolean", "Target the focused element. Must be true."),
+                "value": field("any", "String, number, or bool for set_value."),
+                "x": field("number", "Quartz x for move_window."),
+                "y": field("number", "Quartz y for move_window."),
+                "width": field("number", "Point width for resize_window."),
+                "height": field("number", "Point height for resize_window."),
+                "name": field("string", "AX action for perform, such as AXIncrement."),
+                "timeout_ms": field("integer", "Deadline. Default 8000, max 30000."),
+            ]),
+            "timeout_ms": .int(30_000),
+        ]),
     ]
 }
 
@@ -115,6 +164,10 @@ func runPlatformCommand(command: String, params: [String: JSONValue], timeoutMS:
         return appLaunchCommand(params: params, timeoutMS: timeoutMS)
     case "app.activate":
         return appActivateCommand(params: params)
+    case "ui.tree":
+        return uiTreeCommand(params: params, timeoutMS: timeoutMS)
+    case "ui.action":
+        return uiActionCommand(params: params, timeoutMS: timeoutMS)
     default:
         return nil
     }
@@ -536,14 +589,14 @@ private func commandTimeout(params: [String: JSONValue], invoke: Int?, defaultMS
     return TimeInterval(clamped) / 1000
 }
 
-private func commandFailure(_ error: Error) -> CommandResult {
+func commandFailure(_ error: Error) -> CommandResult {
     if let platform = error as? PlatformError {
         return .failure(platform.message)
     }
     return .failure("failed: command failed")
 }
 
-private func optionalString(_ params: [String: JSONValue], _ key: String) throws -> String? {
+func optionalString(_ params: [String: JSONValue], _ key: String) throws -> String? {
     guard let value = params[key] else { return nil }
     guard let string = value.string else {
         throw PlatformError.invalidParams("\(key) must be a string")
@@ -551,7 +604,7 @@ private func optionalString(_ params: [String: JSONValue], _ key: String) throws
     return string
 }
 
-private func optionalDouble(_ params: [String: JSONValue], _ key: String) throws -> Double? {
+func optionalDouble(_ params: [String: JSONValue], _ key: String) throws -> Double? {
     guard let value = params[key] else { return nil }
     switch value {
     case .int(let number):
@@ -567,7 +620,7 @@ private func requiredDouble(_ params: [String: JSONValue], _ key: String) throws
     try optionalDouble(params, key)
 }
 
-private func optionalInt(_ params: [String: JSONValue], _ key: String) throws -> Int? {
+func optionalInt(_ params: [String: JSONValue], _ key: String) throws -> Int? {
     guard let value = params[key] else { return nil }
     switch value {
     case .int(let number):
@@ -579,7 +632,7 @@ private func optionalInt(_ params: [String: JSONValue], _ key: String) throws ->
     }
 }
 
-private func optionalPositiveInt(_ params: [String: JSONValue], _ key: String) throws -> Int? {
+func optionalPositiveInt(_ params: [String: JSONValue], _ key: String) throws -> Int? {
     guard let value = try optionalInt(params, key) else { return nil }
     guard value > 0 else {
         throw PlatformError.invalidParams("\(key) must be positive")

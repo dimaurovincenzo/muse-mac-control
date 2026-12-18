@@ -15,6 +15,7 @@ flowchart LR
         Screen["ScreenCaptureKit"]
         Input["CGEvent and Carbon"]
         Apps["NSWorkspace windows and apps"]
+        AX["Accessibility tree and actions"]
     end
     subgraph protocol [MuseProtocol]
         API["MuseAPIClient"]
@@ -29,6 +30,7 @@ flowchart LR
     Registry --> Screen
     Registry --> Input
     Registry --> Apps
+    Registry --> AX
     Session --> Noise
     Noise --> Frames
     Session --> Control
@@ -60,6 +62,7 @@ flowchart LR
 | Reassembly | 16 MiB and 60 seconds | `NoiseFrameDecoder` |
 | Command output | 96 KiB (`98304` bytes) per stream | `system.run`, with `truncated: true` |
 | Screenshot binary | 170 KiB (`174080` bytes) | `ImageBudgetEncoder` before base64 |
+| `ui.tree` result JSON | 200000 bytes, caller default 180000 | UTF-8 size of `{"ok":true,"payload":...}` in `AXTreeEngine`. Requested `max_bytes` above 200000 is clamped. 200000 is below 220000, so `method` and `id` on `link.result` still fit under 256 KiB |
 
 96 KiB per stream is what keeps a normal `link.result` under the 256 KiB cap after JSON framing. A screenshot is capped at 170 KiB of image bytes so that base64 (about 4/3) plus the JSON fields stay under the same 256 KiB cap. The encoder drops JPEG quality along a fixed ladder, then scales the bitmap down uniformly, and repeats. PNG does not use the quality ladder. If a result still does not fit, the session sends a short `ok: false` error instead of the oversized payload.
 
@@ -73,9 +76,9 @@ Quartz global points and AppKit points share the primary display but not the ori
 
 `MuseProtocol` does not import AppKit and does not know about commands. It accepts a `CommandHandler` and a `DeviceDescription` whose `commandsV2` map is whatever the caller registered.
 
-`MuseMacControlPlatform` is the only target that imports ScreenCaptureKit, AppKit, and Carbon. It captures images, plans CGEvents without posting them until a caller asks, lists windows, and launches or activates applications. Planning and coordinate conversion do not require TCC.
+`MuseMacControlPlatform` is the only target that imports ScreenCaptureKit, AppKit, ApplicationServices, and Carbon. It also imports `MuseProtocol` so an accessibility snapshot can be encoded as `JSONValue`. It captures images, plans CGEvents without posting them until a caller asks, lists windows, launches or activates applications, and reads or performs Accessibility actions. Planning and coordinate conversion do not require TCC. Accessibility calls run off the main thread. `NSWorkspace` lookups stay on the main thread.
 
-`MuseMacControlCore` depends on `MuseProtocol` and `MuseMacControlPlatform`. It owns the command schemas and dispatches `system.run`, `device.health`, `screen.capture`, `input.mouse`, `input.keyboard`, `window.list`, `app.list`, `app.launch`, and `app.activate`. `macDeviceDescription` fills the wire fields the VM already understands: `platform = "macos"`, `device_family = "mac"`.
+`MuseMacControlCore` depends on `MuseProtocol` and `MuseMacControlPlatform`. It owns the command schemas and dispatches `system.run`, `device.health`, `screen.capture`, `input.mouse`, `input.keyboard`, `window.list`, `app.list`, `app.launch`, `app.activate`, `ui.tree`, and `ui.action`. `macDeviceDescription` fills the wire fields the VM already understands: `platform = "macos"`, `device_family = "mac"`.
 
 `MuseMacControlApp` is a shell. It does not open a socket and it does not embed a token. A later phase will own the pairing file and call `LinkSession.run()`.
 
@@ -83,7 +86,9 @@ Quartz global points and AppKit points share the primary display but not the ori
 
 The app is not sandboxed. `device.health` uses `sysctl`, `host_statistics64`, and `FileManager` / `statfs`, which do not prompt. `system.run` uses `posix_spawn` of `/bin/bash` in a new session so a timeout can `killpg` the child. The child gets a small environment (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TMPDIR`) rather than the parent's variables.
 
-Screen Recording and Accessibility are checked and never requested. `screen.capture` calls `CGPreflightScreenCaptureAccess` and returns `permission_denied: screen_recording` when it is false. `input.mouse` and `input.keyboard` call `AXIsProcessTrusted` and return `permission_denied: accessibility` when it is false. Parameters are validated before that check, so a bad request does not post events and does not depend on the permission. `scripts/build-app.sh` sets `NSScreenCaptureUsageDescription` on the app bundle. There is no Accessibility usage string because the process does not call `AXIsProcessTrustedWithOptions`.
+Screen Recording and Accessibility are checked and never requested. `screen.capture` calls `CGPreflightScreenCaptureAccess` and returns `permission_denied: screen_recording` when it is false. `input.mouse`, `input.keyboard`, `ui.tree`, and `ui.action` call `AXIsProcessTrusted` and return `permission_denied: accessibility` when it is false. Parameters are validated before that check, so a bad request does not post events, does not touch an accessibility element, and does not depend on the permission. `scripts/build-app.sh` sets `NSScreenCaptureUsageDescription` on the app bundle. There is no Accessibility usage string because the process does not call `AXIsProcessTrustedWithOptions`.
+
+`ui.tree` walks `AXChildren` from `AXUIElementCreateApplication`. Refs are role-code plus sibling index (`w0/c2/b1`). `ui.action` replays that path and refuses a role mismatch with `stale_ref` instead of acting on a different element. Each element used for the command gets its own `AXUIElementSetMessagingTimeout` (at most 2 seconds). The process-wide timeout is left unchanged because it is shared by concurrent invokes. `kAXPositionAttribute` is already the Quartz top-left point (menu-bar screen origin, y down), so window moves do not flip coordinates. The encoded command result is capped at 200000 bytes, under the 256 KiB `/link-control` outbound limit.
 
 `window.list` uses `CGWindowListCopyWindowInfo`. Without Screen Recording the window titles can be empty; ids, bounds, and owning apps are still filled from the window list and `NSWorkspace`.
 
