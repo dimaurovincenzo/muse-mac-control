@@ -33,7 +33,7 @@ public struct CommandResult: Sendable, Equatable {
 
 public enum CommandRegistry {
     public static func specs() -> [String: JSONValue] {
-        [
+        var commands: [String: JSONValue] = [
             "system.run": .object([
                 "description": .string(
                     "Run a shell command on this Mac and return stdout, stderr and exit code. Output over 96 KiB per stream is truncated."
@@ -62,9 +62,16 @@ public enum CommandRegistry {
                 "optional": .object([:]),
             ]),
         ]
+        for (name, spec) in platformCommandSpecs() {
+            commands[name] = spec
+        }
+        return commands
     }
 
     public static func run(command: String, params: [String: JSONValue], timeoutMS: Int?) -> CommandResult {
+        if let result = runPlatformCommand(command: command, params: params, timeoutMS: timeoutMS) {
+            return result
+        }
         switch command {
         case "system.run":
             return systemRun(params: params, timeoutMS: timeoutMS)

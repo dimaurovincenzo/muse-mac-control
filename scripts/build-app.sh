@@ -60,6 +60,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <true/>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Captures the screen when a paired device requests a screenshot.</string>
 </dict>
 </plist>
 EOF

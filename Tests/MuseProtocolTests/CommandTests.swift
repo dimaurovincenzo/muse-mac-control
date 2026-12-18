@@ -1,4 +1,5 @@
 import Foundation
+import MuseMacControlPlatform
 import Testing
 @testable import MuseMacControlCore
 @testable import MuseProtocol
@@ -98,5 +99,154 @@ struct CommandTests {
         let health = CommandRegistry.run(command: "device.health", params: [:], timeoutMS: nil)
         #expect(health.ok)
         #expect(CommandRegistry.run(command: "nope", params: [:], timeoutMS: nil).ok == false)
+    }
+
+    @Test func registryAdvertisesPhase2Commands() {
+        let names = [
+            "screen.capture", "input.mouse", "input.keyboard",
+            "window.list", "app.list", "app.launch", "app.activate",
+        ]
+        let specs = CommandRegistry.specs()
+        for name in names {
+            #expect(specs[name] != nil)
+        }
+        let device = macDeviceDescription(nodeID: "mac-test", displayName: "Test Mac")
+        for name in names {
+            #expect(device.commandsV2[name] == specs[name])
+        }
+        let unknown = CommandRegistry.run(command: "nope", params: [:], timeoutMS: nil)
+        #expect(unknown.ok == false)
+        #expect(unknown.error == "unsupported command: nope")
+    }
+
+    @Test func phase2CommandsRejectInvalidParamsWithoutSideEffects() throws {
+        let badFormat = CommandRegistry.run(
+            command: "screen.capture",
+            params: ["format": .string("bmp")],
+            timeoutMS: 5_000
+        )
+        #expect(badFormat.error == "unsupported_format: bmp")
+
+        let badCrop = CommandRegistry.run(
+            command: "screen.capture",
+            params: ["crop": .object(["x": .int(0), "y": .int(0), "width": .int(0), "height": .int(10)])],
+            timeoutMS: 5_000
+        )
+        #expect(badCrop.ok == false)
+        #expect(badCrop.error?.hasPrefix("invalid_params:") == true)
+
+        let badMouse = CommandRegistry.run(
+            command: "input.mouse",
+            params: ["action": .string("explode")],
+            timeoutMS: nil
+        )
+        #expect(badMouse.error == "invalid_params: unknown action explode")
+
+        let badKeys = CommandRegistry.run(
+            command: "input.keyboard",
+            params: ["action": .string("shortcut"), "key": .string("c")],
+            timeoutMS: nil
+        )
+        #expect(badKeys.error == "invalid_params: modifiers is required")
+
+        let missingLaunch = CommandRegistry.run(command: "app.launch", params: [:], timeoutMS: 5_000)
+        #expect(missingLaunch.error == "invalid_params: bundle_id, app_name, or path is required")
+
+        let missingApp = CommandRegistry.run(
+            command: "app.launch",
+            params: ["bundle_id": .string("com.example.not-installed")],
+            timeoutMS: 5_000
+        )
+        #expect(missingApp.error == "not_found: application")
+
+        let missingActivate = CommandRegistry.run(
+            command: "app.activate",
+            params: ["pid": .int(-1)],
+            timeoutMS: 5_000
+        )
+        #expect(missingActivate.ok == false)
+        #expect(missingActivate.error == "not_found: application" || missingActivate.error?.hasPrefix("invalid_params:") == true)
+
+        let request = try parseMouseRequest([
+            "action": .string("move"),
+            "x": .int(10),
+            "y": .int(4),
+            "from_image": .object([
+                "image_width": .int(100),
+                "image_height": .int(50),
+                "logical_bounds": .object([
+                    "x": .int(-200),
+                    "y": .int(0),
+                    "width": .int(200),
+                    "height": .int(100),
+                ]),
+            ]),
+        ])
+        let plan = try MouseInput.plan(request)
+        #expect(abs((plan.first?.position?.x ?? 0) - -180) < 0.001)
+        #expect(abs((plan.first?.position?.y ?? 0) - 8) < 0.001)
+    }
+
+    @Test func liveListsAndScreenCapturePermission() {
+        let windows = CommandRegistry.run(command: "window.list", params: [:], timeoutMS: 10_000)
+        #expect(windows.ok)
+        guard case .array(let windowValues) = windows.payload["windows"] else {
+            Issue.record("windows payload missing")
+            return
+        }
+        #expect(!windowValues.isEmpty)
+        if case .object(let window) = windowValues[0] {
+            #expect(window["window_id"]?.int != nil)
+            #expect(window["pid"]?.int != nil)
+            #expect(window["app_name"]?.string != nil)
+            #expect(window["bundle_id"]?.string != nil)
+            #expect(window["title"]?.string != nil)
+            #expect(window["bounds"]?.object?["width"] != nil)
+            #expect(window["layer"]?.int != nil)
+            #expect(window["is_on_screen"]?.bool != nil)
+        } else {
+            Issue.record("window is not an object")
+        }
+        let filtered = CommandRegistry.run(
+            command: "window.list",
+            params: ["app_name": .string("missing-application-name-xyz")],
+            timeoutMS: 10_000
+        )
+        #expect(filtered.payload["windows"] == .array([]))
+
+        let apps = CommandRegistry.run(command: "app.list", params: [:], timeoutMS: 10_000)
+        #expect(apps.ok)
+        guard case .array(let appValues) = apps.payload["apps"] else {
+            Issue.record("apps payload missing")
+            return
+        }
+        #expect(!appValues.isEmpty)
+        if case .object(let app) = appValues[0] {
+            #expect(app["pid"]?.int != nil)
+            #expect(app["name"]?.string != nil)
+            #expect(app["bundle_id"]?.string != nil)
+            #expect(app["is_active"]?.bool != nil)
+            #expect(app["is_hidden"]?.bool != nil)
+        } else {
+            Issue.record("app is not an object")
+        }
+
+        let capture = CommandRegistry.run(
+            command: "screen.capture",
+            params: ["format": .string("jpeg"), "max_width": .int(64), "max_height": .int(64)],
+            timeoutMS: 20_000
+        )
+        if ScreenRecordingPermission.isGranted() {
+            #expect(capture.ok)
+            let bytes = capture.payload["byte_size"]?.int ?? Int.max
+            #expect(bytes > 0)
+            #expect(bytes <= ImageBudgetEncoder.maxBinaryBytes)
+            #expect(capture.payload["mime_type"] == .string("image/jpeg"))
+            #expect(capture.payload["logical_bounds"]?.object != nil)
+            #expect(capture.payload["scale_factor"] != nil)
+            #expect(capture.payload["image_to_logical_scale"] != nil)
+        } else {
+            #expect(capture.error == "permission_denied: screen_recording")
+        }
     }
 }

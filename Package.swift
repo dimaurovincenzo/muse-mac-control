@@ -1,5 +1,31 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
+
+// Swift 6 drops `-load-resolved-plugin` for TestingMacros when a test target
+// sees AppKit through the Testing cross-import overlay. Point the frontend at
+// the same toolchain plugin `xcrun --find swift` belongs to. The path is
+// resolved here and is never written into sources.
+let testingMacrosSettings: [SwiftSetting] = {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+    process.arguments = ["--find", "swift"]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return [] }
+    process.waitUntilExit()
+    let swiftPath = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !swiftPath.isEmpty else { return [] }
+    let plugin = URL(fileURLWithPath: swiftPath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("lib/swift/host/plugins/testing/libTestingMacros.dylib")
+        .path
+    guard FileManager.default.fileExists(atPath: plugin) else { return [] }
+    return [.unsafeFlags(["-load-plugin-library", plugin])]
+}()
 
 let package = Package(
     name: "MuseMacControl",
@@ -8,14 +34,16 @@ let package = Package(
     ],
     products: [
         .library(name: "MuseProtocol", targets: ["MuseProtocol"]),
+        .library(name: "MuseMacControlPlatform", targets: ["MuseMacControlPlatform"]),
         .library(name: "MuseMacControlCore", targets: ["MuseMacControlCore"]),
         .executable(name: "MuseMacControl", targets: ["MuseMacControlApp"]),
     ],
     targets: [
         .target(name: "MuseProtocol"),
+        .target(name: "MuseMacControlPlatform"),
         .target(
             name: "MuseMacControlCore",
-            dependencies: ["MuseProtocol"]
+            dependencies: ["MuseProtocol", "MuseMacControlPlatform"]
         ),
         .executableTarget(
             name: "MuseMacControlApp",
@@ -23,7 +51,13 @@ let package = Package(
         ),
         .testTarget(
             name: "MuseProtocolTests",
-            dependencies: ["MuseProtocol", "MuseMacControlCore"]
+            dependencies: ["MuseProtocol", "MuseMacControlCore", "MuseMacControlPlatform"],
+            swiftSettings: testingMacrosSettings
+        ),
+        .testTarget(
+            name: "MuseMacControlPlatformTests",
+            dependencies: ["MuseMacControlPlatform", "MuseProtocol", "MuseMacControlCore"],
+            swiftSettings: testingMacrosSettings
         ),
     ]
 )

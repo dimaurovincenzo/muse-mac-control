@@ -10,8 +10,11 @@ flowchart LR
     end
     subgraph core [MuseMacControlCore]
         Registry["commands_v2"]
-        Run["system.run"]
-        Health["device.health"]
+    end
+    subgraph platform [MuseMacControlPlatform]
+        Screen["ScreenCaptureKit"]
+        Input["CGEvent and Carbon"]
+        Apps["NSWorkspace windows and apps"]
     end
     subgraph protocol [MuseProtocol]
         API["MuseAPIClient"]
@@ -20,11 +23,12 @@ flowchart LR
         Frames["Protobuf frames and chunking"]
         Control["/link-control codec"]
     end
-    CLI --> Health
-    Menu --> Health
+    CLI --> Registry
+    Menu --> Registry
     Session --> Registry
-    Registry --> Run
-    Registry --> Health
+    Registry --> Screen
+    Registry --> Input
+    Registry --> Apps
     Session --> Noise
     Noise --> Frames
     Session --> Control
@@ -55,21 +59,34 @@ flowchart LR
 | Chunks per payload | 256 | encoder and decoder |
 | Reassembly | 16 MiB and 60 seconds | `NoiseFrameDecoder` |
 | Command output | 96 KiB (`98304` bytes) per stream | `system.run`, with `truncated: true` |
+| Screenshot binary | 170 KiB (`174080` bytes) | `ImageBudgetEncoder` before base64 |
 
-96 KiB per stream is what keeps a normal `link.result` under the 256 KiB cap after JSON framing. If a result still does not fit, the session sends a short `ok: false` error instead of the oversized payload.
+96 KiB per stream is what keeps a normal `link.result` under the 256 KiB cap after JSON framing. A screenshot is capped at 170 KiB of image bytes so that base64 (about 4/3) plus the JSON fields stay under the same 256 KiB cap. The encoder drops JPEG quality along a fixed ladder, then scales the bitmap down uniformly, and repeats. PNG does not use the quality ladder. If a result still does not fit, the session sends a short `ok: false` error instead of the oversized payload.
+
+## Coordinates
+
+Quartz global points and AppKit points share the primary display but not the origin or the y direction. Quartz origin is the top-left of the primary display, y increases downward. AppKit origin is the bottom-left of that display, y increases upward. A point converts with `appKit.y = primaryHeight - quartz.y`. A rect converts with `appKit.y = primaryHeight - quartz.y - height`, which is its own inverse. Displays with negative Quartz origins and different backing scales stay in the same global space.
+
+`screen.capture` reports `logical_bounds` in Quartz points. `scale_factor` is pixels per point of the captured bitmap before the budget encoder runs. `image_to_logical_scale` is encoded `image_width / logical_bounds.width` after any downscale. `input.mouse` `from_image` uses that same mapping: image pixel to Quartz point via `logical_bounds`, then to AppKit only when a caller needs the bottom-left space. ScreenCaptureKit `sourceRect` is expressed in the display's own frame; if that frame matches the AppKit flip of `CGDisplayBounds`, the crop is flipped inside the display before it is passed to the filter.
 
 ## Module boundaries
 
-`MuseProtocol` does not import AppKit and does not know about `system.run`. It accepts a `CommandHandler` and a `DeviceDescription` whose `commandsV2` map is whatever the caller registered.
+`MuseProtocol` does not import AppKit and does not know about commands. It accepts a `CommandHandler` and a `DeviceDescription` whose `commandsV2` map is whatever the caller registered.
 
-`MuseMacControlCore` depends on `MuseProtocol`. It owns the command schemas and the two handlers. `macDeviceDescription` fills the wire fields the VM already understands: `platform = "macos"`, `device_family = "mac"`.
+`MuseMacControlPlatform` is the only target that imports ScreenCaptureKit, AppKit, and Carbon. It captures images, plans CGEvents without posting them until a caller asks, lists windows, and launches or activates applications. Planning and coordinate conversion do not require TCC.
+
+`MuseMacControlCore` depends on `MuseProtocol` and `MuseMacControlPlatform`. It owns the command schemas and dispatches `system.run`, `device.health`, `screen.capture`, `input.mouse`, `input.keyboard`, `window.list`, `app.list`, `app.launch`, and `app.activate`. `macDeviceDescription` fills the wire fields the VM already understands: `platform = "macos"`, `device_family = "mac"`.
 
 `MuseMacControlApp` is a shell. It does not open a socket and it does not embed a token. A later phase will own the pairing file and call `LinkSession.run()`.
 
 ## macOS TCC and signing
 
-Phase 1 is not sandboxed and does not request TCC-protected entitlements. `device.health` uses `sysctl`, `host_statistics64`, and `FileManager` / `statfs`, which do not prompt. `system.run` uses `posix_spawn` of `/bin/bash` in a new session so a timeout can `killpg` the child. The child gets a small environment (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TMPDIR`) rather than the parent's variables.
+The app is not sandboxed. `device.health` uses `sysctl`, `host_statistics64`, and `FileManager` / `statfs`, which do not prompt. `system.run` uses `posix_spawn` of `/bin/bash` in a new session so a timeout can `killpg` the child. The child gets a small environment (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TMPDIR`) rather than the parent's variables.
+
+Screen Recording and Accessibility are checked and never requested. `screen.capture` calls `CGPreflightScreenCaptureAccess` and returns `permission_denied: screen_recording` when it is false. `input.mouse` and `input.keyboard` call `AXIsProcessTrusted` and return `permission_denied: accessibility` when it is false. Parameters are validated before that check, so a bad request does not post events and does not depend on the permission. `scripts/build-app.sh` sets `NSScreenCaptureUsageDescription` on the app bundle. There is no Accessibility usage string because the process does not call `AXIsProcessTrustedWithOptions`.
+
+`window.list` uses `CGWindowListCopyWindowInfo`. Without Screen Recording the window titles can be empty; ids, bounds, and owning apps are still filled from the window list and `NSWorkspace`.
 
 `scripts/build-app.sh` signs `dist/MuseMacControl.app`. `APP_SIGN_IDENTITY` wins when set. Otherwise the script takes the first `Apple Development` identity from `security find-identity -v -p codesigning`, and falls back to an ad-hoc signature (`-`) when the machine has none. `LSUIElement` is true, so a signed menu-bar launch does not show a Dock icon. The runtime also sets the accessory activation policy for `swift run`.
 
-Distribution signing (Developer ID, hardened runtime, notarization) is intentionally not part of this build. Future commands that drive other apps will need the matching TCC usage strings and entitlements added in one place, not scattered through the protocol target.
+Distribution signing (Developer ID, hardened runtime, notarization) is intentionally not part of this build.
