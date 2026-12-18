@@ -128,7 +128,12 @@ struct Phase11Tests {
         #expect(guide.contains("screen.capture"))
         #expect(guide.contains("256 KiB"))
         #expect(guide.contains("30"))
-        #expect(guide.contains("Cmd+Option+Ctrl+Esc"))
+        #expect(guide.contains("Kill Switch"))
+        #expect(guide.contains("Pause"))
+        #expect(guide.contains("Control Panel"))
+        #expect(guide.contains("no global hotkey"))
+        #expect(guide.contains("kill_switch_active"))
+        #expect(!guide.contains("Cmd+Option+Ctrl+Esc"))
         let bytes = guide.utf8.count
         #expect(bytes > 0)
         #expect(bytes <= 4096)

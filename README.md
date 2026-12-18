@@ -210,7 +210,6 @@ The interface language is stored in `UserDefaults` under `io.musemaccontrol.lang
 - The app is not sandboxed. A paired Muse can run commands, read and write absolute paths, and post input as the current user.
 - Screen Recording and Accessibility must be granted in System Settings. Restart the app after granting them.
 - Automation stays `unknown` until System Events has a stored decision, and a stopped System Events process can also report `unknown`. Automation is reported and is not required by the current command set.
-- `device.guide` tells Muse the kill switch is `Cmd+Option+Ctrl+Esc`. The app does not register a global hotkey. Use the menu item, **Pause**, or the control-panel toggle.
 - `gadget_node_id` and `phone_device_id` in a muse-auth state file are not imported. A parent directory that is itself a symlink is followed by the kernel; the state file itself must not be a symlink.
 - The optional Noise interop test needs a separate `muse-gadget-sdk` checkout and `MUSE_GADGET_SDK_PATH`.
 
