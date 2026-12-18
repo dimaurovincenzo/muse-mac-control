@@ -38,7 +38,7 @@ enum MuseMacControlMain {
                 print(cliUsage())
             case .headless:
                 print("MuseMacControl \(museMacControlVersion) headless")
-                dispatchMain()
+                runMainLoop()
             case .runDaemon:
                 runDaemon()
             case .importAuth(let path):
@@ -86,7 +86,15 @@ enum MuseMacControlMain {
             await runtime.monitor.start()
             await runtime.supervisor.connect()
         }
-        dispatchMain()
+        runMainLoop()
+    }
+
+    /// Keeps the real main pthread alive so MainActor and AppKit share it.
+    /// `dispatchMain()` ends that thread and runs the main queue on workers.
+    private static func runMainLoop() -> Never {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        RunLoop.main.run()
+        Darwin.exit(0)
     }
 
     private static func runPreview(screen: PreviewScreen, screenshotPath: String?) -> Never {

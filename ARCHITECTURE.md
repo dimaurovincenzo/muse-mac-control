@@ -107,7 +107,7 @@ At most 16 sessions exist. The 17th open returns `session_limit`. Each session h
 
 `terminal.signal` sends the signal to the foreground process group from `tcgetpgrp(master)`. If that call does not return a group, the signal goes to the shell's process group (`kill(-pid, sig)`, because `setsid` makes the pid the process group id). Accepted names are `SIGINT`, `SIGTERM`, `SIGKILL`, `SIGHUP`, `SIGTSTP`, and `SIGCONT`. `terminal.resize` uses `TIOCSWINSZ` and then `SIGWINCH` to that same group.
 
-`terminal.close` sends `SIGTERM`, waits 500 ms, then `SIGKILL` if needed, closes the master, reaps the child with `waitpid`, and drops the session. A shell that exits on its own stays in `terminal.list` with `exit_code` until `terminal.close`. In that list, `next_cursor` is the produced high-water mark. App termination and `atexit` close every session.
+`terminal.close` sends `SIGHUP`, waits 500 ms, then `SIGTERM`, waits 500 ms, then `SIGKILL` if needed, closes the master, reaps the child with `waitpid`, and drops the session. A shell that exits on its own stays in `terminal.list` with `exit_code` until `terminal.close`. In that list, `next_cursor` is the produced high-water mark. App termination and `atexit` close every session.
 
 On macOS a non-blocking read of the master can keep returning `EAGAIN` after the child has become a zombie, and `poll` can report `POLLHUP` while the slave is still open. The reader treats a zero read or `EIO` as EOF and also calls `waitpid(WNOHANG)` while idle, so `running` and `exit_code` update after the shell exits.
 

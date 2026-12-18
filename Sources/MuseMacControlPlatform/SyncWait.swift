@@ -6,12 +6,16 @@ public enum SyncWaitError: Error, Equatable, Sendable {
 }
 
 public enum MainThread {
-    public static func call<T: Sendable>(_ body: @MainActor () throws -> T) throws -> T {
+    public static func call<T: Sendable>(
+        _ body: @escaping @MainActor @Sendable () throws -> T
+    ) throws -> T {
         if Thread.isMainThread {
             return try MainActor.assumeIsolated(body)
         }
-        return try DispatchQueue.main.sync {
-            try MainActor.assumeIsolated(body)
+        // Hop through the MainActor executor. `DispatchQueue.main.sync` plus
+        // `assumeIsolated` traps when the main queue is not the main pthread.
+        return try SyncWait.value(timeout: 30) {
+            try await MainActor.run(body: body)
         }
     }
 }

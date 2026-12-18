@@ -63,7 +63,7 @@ func terminalAndFileCommandSpecs() -> [String: JSONValue] {
         ]),
         "terminal.close": .object([
             "description": .string(
-                "SIGTERM the session, wait 500 ms, SIGKILL if needed, close the PTY, and reap the shell."
+                "SIGHUP the session, then SIGTERM, then SIGKILL, waiting 500 ms between each, close the PTY, and reap the shell."
             ),
             "required": .object([
                 "session_id": field("string", "Session from terminal.open."),

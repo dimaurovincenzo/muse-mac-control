@@ -166,6 +166,20 @@ struct TerminalSessionTests {
         #expect(middle.next == 8)
     }
 
+    @Test func closeHangsUpAnInteractiveShell() throws {
+        let opened = try openShell()
+        let closed = CommandRegistry.run(
+            command: "terminal.close",
+            params: ["session_id": .string(opened.id)],
+            timeoutMS: nil
+        )
+        #expect(closed.ok, "\(closed.error ?? "")")
+        #expect(closed.payload["closed"] == .bool(true))
+        #expect(closed.payload["killed"] == .bool(false))
+        #expect(closed.payload["signaled"] == .string("SIGHUP"))
+        #expect(processGone(opened.pid))
+    }
+
     @Test func closeReapsTheShellAndItsChild() throws {
         let opened = try openShell()
         writeLine(opened.id, "sleep 30")

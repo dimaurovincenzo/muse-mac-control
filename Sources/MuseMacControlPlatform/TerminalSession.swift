@@ -543,13 +543,17 @@ final class TerminalSession: NSObject, @unchecked Sendable {
         var signaled = "none"
         var killed = false
         if reapIfExited() == nil {
-            signalTree(SIGTERM)
-            signaled = "SIGTERM"
+            signalTree(SIGHUP)
+            signaled = "SIGHUP"
             if !waitForExit(TerminalTuning.closeGrace) {
-                signalTree(SIGKILL)
-                signaled = "SIGKILL"
-                killed = true
-                _ = waitForExit(TerminalTuning.closeGrace)
+                signalTree(SIGTERM)
+                signaled = "SIGTERM"
+                if !waitForExit(TerminalTuning.closeGrace) {
+                    signalTree(SIGKILL)
+                    signaled = "SIGKILL"
+                    killed = true
+                    _ = waitForExit(TerminalTuning.closeGrace)
+                }
             }
         }
         state.lock()

@@ -222,6 +222,20 @@ struct CommandTests {
         #expect(abs((plan.first?.position?.y ?? 0) - 8) < 0.001)
     }
 
+    @Test func listsSucceedFromBackgroundThread() async {
+        let outcome = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let onMain = Thread.isMainThread
+                let apps = CommandRegistry.run(command: "app.list", params: [:], timeoutMS: 10_000)
+                let windows = CommandRegistry.run(command: "window.list", params: [:], timeoutMS: 10_000)
+                continuation.resume(returning: (onMain, apps, windows))
+            }
+        }
+        #expect(outcome.0 == false)
+        #expect(outcome.1.ok, "\(outcome.1.error ?? "")")
+        #expect(outcome.2.ok, "\(outcome.2.error ?? "")")
+    }
+
     @Test func liveListsAndScreenCapturePermission() {
         let windows = CommandRegistry.run(command: "window.list", params: [:], timeoutMS: 10_000)
         #expect(windows.ok)

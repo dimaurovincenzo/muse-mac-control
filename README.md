@@ -247,7 +247,7 @@ Each session keeps a 1 MiB ring buffer. The ring's produced offset only increase
 
 `terminal.signal` accepts `SIGINT`, `SIGTERM`, `SIGKILL`, `SIGHUP`, `SIGTSTP`, and `SIGCONT`. The signal is sent with `kill(-pgid, sig)`. `pgid` is the foreground group from `tcgetpgrp` on the master when that call returns a group. Otherwise it is the shell pid, which is the session process group. The result includes `pgid`.
 
-`terminal.close` sends `SIGTERM` to the shell group, the foreground group, and known descendant processes, waits 500 ms, then sends `SIGKILL` if the shell is still alive. It closes the master fd, reaps the child, and removes the session. The same cleanup runs when the app terminates. The result is `session_id`, `pid`, `signaled` (`SIGTERM`, `SIGKILL`, or `none`), `killed`, `exit_code`, and `closed: true`.
+`terminal.close` sends `SIGHUP` to the shell group, the foreground group, and known descendant processes, waits 500 ms, then `SIGTERM`, waits 500 ms, then `SIGKILL` if the shell is still alive. It closes the master fd, reaps the child, and removes the session. The same cleanup runs when the app terminates. The result is `session_id`, `pid`, `signaled` (`SIGHUP`, `SIGTERM`, `SIGKILL`, or `none`), `killed`, `exit_code`, and `closed: true`.
 
 `terminal.list` returns `sessions` for shells that are running and for shells that have exited and have not been closed. Each item has `session_id`, `pid`, `running`, `exit_code`, `cols`, `rows`, `buffered_bytes`, and `next_cursor`. In this list, `next_cursor` is the total number of bytes produced, not the saved read cursor.
 
