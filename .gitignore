@@ -1,0 +1,51 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Swift / Xcode / SPM
+.build/
+.swiftpm/
+Packages/
+Package.pins
+Package.resolved
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+*.moved-aside
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Build & Release artifacts
+dist/
+build/
+out/
+*.app/
+*.dmg
+*.pkg
+
+# Secrets, credentials & local config
+.env
+.env.*
+*.secret
+*.key
+*.pem
+*.p12
+*.mobileprovision
+*.certSigningRequest
+credentials.json
+tokens.json
+
+# Runtime & logs
+.runtime/
+*.log
+logs/
+tmp/
