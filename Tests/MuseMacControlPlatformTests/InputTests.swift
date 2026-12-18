@@ -116,6 +116,34 @@ struct InputTests {
         let downs = typed.filter { $0.type == .keyDown }
         let joined = downs.map { KeyboardInput.unicodeString(of: $0) }.joined()
         #expect(joined == "àèéìòù€😀")
+        #expect(typed.count == 16)
+    }
+
+    @Test func typeTextEmitsOneKeyPairPerCharacter() throws {
+        let plan = try KeyboardInput.plan(
+            KeyboardRequest(action: .typeText, text: "25+17="),
+            layoutData: nil
+        )
+        #expect(plan.chunks == ["2", "5", "+", "1", "7", "="])
+        let events = KeyboardInput.makeEvents(plan)
+        #expect(events.count == 12)
+        #expect(events.filter { $0.type == .keyDown }.count == 6)
+        #expect(events.filter { $0.type == .keyUp }.count == 6)
+        let typed = events.filter { $0.type == .keyDown }.map { KeyboardInput.unicodeString(of: $0) }.joined()
+        #expect(typed == "25+17=")
+
+        let mixed = try KeyboardInput.plan(
+            KeyboardRequest(action: .typeText, text: "a\nb\tc\r"),
+            layoutData: nil
+        )
+        let mixedEvents = KeyboardInput.makeEvents(mixed)
+        #expect(mixedEvents.count == 12)
+        #expect(mixedEvents[2].getIntegerValueField(.keyboardEventKeycode) == 36)
+        #expect(mixedEvents[3].getIntegerValueField(.keyboardEventKeycode) == 36)
+        #expect(mixedEvents[6].getIntegerValueField(.keyboardEventKeycode) == 48)
+        #expect(mixedEvents[7].getIntegerValueField(.keyboardEventKeycode) == 48)
+        #expect(mixedEvents[10].getIntegerValueField(.keyboardEventKeycode) == 36)
+        #expect(KeyboardInput.unicodeString(of: mixedEvents[0]) == "a")
     }
 
     @Test func mousePlansMapImageCoordinatesAndBuildEventsWithoutPosting() throws {

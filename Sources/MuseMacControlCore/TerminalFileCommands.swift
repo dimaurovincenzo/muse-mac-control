@@ -105,7 +105,7 @@ func terminalAndFileCommandSpecs() -> [String: JSONValue] {
                 "create_parents": field("boolean", "Create missing parent directories. Alias: create_dirs. Default false."),
                 "create_dirs": field("boolean", "Alias of create_parents."),
                 "overwrite": field("boolean", "Replace an existing file. Default true."),
-                "mode": field("integer", "Permission bits, or an octal string such as \"644\"."),
+                "mode": field("integer", "Permission bits. Handler also accepts an octal string such as \"644\"."),
             ]),
         ]),
     ]

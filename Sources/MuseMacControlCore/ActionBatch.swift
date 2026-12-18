@@ -23,8 +23,14 @@ enum ActionBatch {
             ]),
             "optional": .object([
                 "stop_on_error": field("boolean", "Stop at the first failed step. Default true."),
-                "capture_after": field("any", "true, or {format, display, window_id, max_bytes}, to run screen.capture after the steps."),
-                "ui_tree_after": field("any", "true, or {pid, max_depth}, to run ui.tree after the steps."),
+                "capture_after": field("boolean", "Run screen.capture after the steps."),
+                "ui_tree_after": field("boolean", "Run ui.tree after the steps."),
+                "capture_format": field("string", "jpeg, png, or webp for the post-batch capture."),
+                "capture_display": field("integer", "Display id for the post-batch capture."),
+                "capture_window_id": field("integer", "Window id for the post-batch capture."),
+                "capture_max_bytes": field("integer", "Encoded byte cap for the post-batch capture."),
+                "ui_tree_pid": field("integer", "Process id for the post-batch ui.tree."),
+                "ui_tree_max_depth": field("integer", "max_depth for the post-batch ui.tree."),
                 "timeout_ms": field("integer", "Batch deadline. Default 120000, max 180000."),
             ]),
             "timeout_ms": .int(maxTimeoutMS),
@@ -135,8 +141,8 @@ private func parse(_ params: [String: JSONValue], invokeTimeout: Int?) throws ->
     return BatchPlan(
         steps: parsed,
         stopOnError: stop,
-        captureAfter: try parseCaptureAfter(params["capture_after"]),
-        uiTreeAfter: try parseUITreeAfter(params["ui_tree_after"]),
+        captureAfter: try parseCaptureAfter(params),
+        uiTreeAfter: try parseUITreeAfter(params),
         timeout: batchTimeout(params: params, invoke: invokeTimeout)
     )
 }
@@ -164,20 +170,31 @@ private func parseDelay(
     return value
 }
 
-private func parseCaptureAfter(_ value: JSONValue?) throws -> [String: JSONValue]? {
-    guard let value else { return nil }
-    if let flag = value.bool {
-        return flag ? [:] : nil
+private func parseCaptureAfter(_ params: [String: JSONValue]) throws -> [String: JSONValue]? {
+    guard let enabled = try parseAfterFlag(params["capture_after"], name: "capture_after") else {
+        return nil
     }
-    guard var object = value.object else {
-        throw PlatformError.illegalArgument("capture_after must be a boolean or object")
-    }
+    var object = enabled.object ?? [:]
     if object["display_id"] == nil, let display = object["display"] {
         object["display_id"] = display
         object.removeValue(forKey: "display")
     }
+    if object["format"] == nil, let format = try optionalString(params, "capture_format") {
+        object["format"] = .string(format)
+    }
+    if object["display_id"] == nil, let display = try optionalInt(params, "capture_display") {
+        object["display_id"] = .int(display)
+    }
+    if object["window_id"] == nil, let window = try optionalInt(params, "capture_window_id") {
+        object["window_id"] = .int(window)
+    }
+    if object["max_bytes"] == nil, params["capture_max_bytes"] != nil {
+        guard let bytes = try optionalInt(params, "capture_max_bytes"), bytes > 0 else {
+            throw PlatformError.illegalArgument("capture_max_bytes must be a positive integer")
+        }
+        object["max_bytes"] = .int(bytes)
+    }
     if let maxBytes = object["max_bytes"] {
-        object.removeValue(forKey: "max_bytes")
         guard case .int(let bytes) = maxBytes, bytes > 0 else {
             throw PlatformError.illegalArgument("capture_after max_bytes must be a positive integer")
         }
@@ -185,15 +202,37 @@ private func parseCaptureAfter(_ value: JSONValue?) throws -> [String: JSONValue
     return object
 }
 
-private func parseUITreeAfter(_ value: JSONValue?) throws -> [String: JSONValue]? {
-    guard let value else { return nil }
-    if let flag = value.bool {
-        return flag ? [:] : nil
+private func parseUITreeAfter(_ params: [String: JSONValue]) throws -> [String: JSONValue]? {
+    guard let enabled = try parseAfterFlag(params["ui_tree_after"], name: "ui_tree_after") else {
+        return nil
     }
-    guard let object = value.object else {
-        throw PlatformError.illegalArgument("ui_tree_after must be a boolean or object")
+    var object = enabled.object ?? [:]
+    if object["pid"] == nil, let pid = try optionalInt(params, "ui_tree_pid") {
+        object["pid"] = .int(pid)
+    }
+    if object["max_depth"] == nil, let depth = try optionalInt(params, "ui_tree_max_depth") {
+        object["max_depth"] = .int(depth)
     }
     return object
+}
+
+private struct AfterFlag {
+    var object: [String: JSONValue]?
+}
+
+private func parseAfterFlag(_ value: JSONValue?, name: String) throws -> AfterFlag? {
+    guard let value else { return nil }
+    if let flag = value.bool {
+        return flag ? AfterFlag(object: nil) : nil
+    }
+    if let text = value.string?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        if text == "true" { return AfterFlag(object: nil) }
+        if text == "false" { return nil }
+    }
+    if let object = value.object {
+        return AfterFlag(object: object)
+    }
+    throw PlatformError.illegalArgument("\(name) must be a boolean")
 }
 
 private func batchTimeout(params: [String: JSONValue], invoke: Int?) -> TimeInterval {

@@ -63,6 +63,7 @@ public enum CommandRegistry {
                 "required": .object([:]),
                 "optional": .object([:]),
             ]),
+            "device.guide": DeviceGuide.spec(),
         ]
         for (name, spec) in platformCommandSpecs() {
             commands[name] = spec
@@ -121,6 +122,8 @@ public enum CommandRegistry {
             return systemRun(params: params, timeoutMS: timeoutMS)
         case "device.health":
             return .success(deviceHealth())
+        case "device.guide":
+            return .success(DeviceGuide.payload())
         default:
             return .failure("unsupported command: \(command)")
         }

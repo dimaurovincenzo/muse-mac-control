@@ -38,12 +38,20 @@ public struct KeyboardRequest: Sendable, Equatable {
     public var text: String?
     public var key: String?
     public var modifiers: CGEventFlags
+    public var delayMS: Int
 
-    public init(action: Action, text: String? = nil, key: String? = nil, modifiers: CGEventFlags = []) {
+    public init(
+        action: Action,
+        text: String? = nil,
+        key: String? = nil,
+        modifiers: CGEventFlags = [],
+        delayMS: Int = 10
+    ) {
         self.action = action
         self.text = text
         self.key = key
         self.modifiers = modifiers
+        self.delayMS = delayMS
     }
 }
 
@@ -73,7 +81,7 @@ public enum KeyboardInput {
                 method: KeyResolutionMethod.unicode,
                 keyCode: nil,
                 flags: request.modifiers,
-                chunks: UnicodeChunker.chunks(text)
+                chunks: text.map(String.init)
             )
         case .keyPress, .shortcut:
             if request.action == .shortcut, request.modifiers.isEmpty {
@@ -97,7 +105,15 @@ public enum KeyboardInput {
     /// Builds events. Does not post them.
     public static func makeEvents(_ plan: KeyPlan) -> [CGEvent] {
         if plan.method == KeyResolutionMethod.unicode {
-            return plan.chunks.flatMap { textEvents($0, flags: plan.flags) }
+            return plan.chunks.flatMap { chunk -> [CGEvent] in
+                if chunk == "\n" || chunk == "\r" || chunk == "\r\n" {
+                    return keyEvents(keyCode: 36, flags: plan.flags)
+                }
+                if chunk == "\t" {
+                    return keyEvents(keyCode: 48, flags: plan.flags)
+                }
+                return textEvents(chunk, flags: plan.flags)
+            }
         }
         guard let keyCode = plan.keyCode else { return [] }
         return keyEvents(keyCode: keyCode, flags: plan.flags)

@@ -31,7 +31,7 @@ flowchart LR
 
 Sign-in is native: email or phone, optional region, one-time code, then account choice or two-factor when Muse asks for it, then a gadget SDK token minted into the Keychain. **Import from muse-auth JSON…** still reads a file you pick. Credentials that are already stored show an **Already Signed In** banner with present or absent only.
 
-The control panel is the daily surface: connection pill, kill switch, uptime, command count, PTY sessions, the 21 exposed commands, permission status, connect and disconnect, launch at login, and a redacted activity log.
+The control panel is the daily surface: connection pill, kill switch, uptime, command count, PTY sessions, the 23 exposed commands, permission status, connect and disconnect, launch at login, and a redacted activity log.
 
 The pictures below are rendered from synthetic demo data. They do not come from a Keychain, a network call, or a real machine name.
 
@@ -119,6 +119,10 @@ Required `command` is a non-empty shell line. Optional `cwd` defaults to the cur
 
 No parameters. The result may include `version`, `hostname`, `uptime_s`, `load` (1, 5, and 15 minutes), `memory_mb` `{total, available}`, `disk_gb` `{total, free}`, `cpu` `{user, system, idle, nice}`, and `model` when it is not the fallback string `mac`. It also includes `telemetry` `{total_commands, recent_count, avg_exec_ms, avg_gap_ms, last_commands}`. Each `last_commands` item has `command`, `ok`, `exec_ms`, and `since_prev_ms`. Telemetry never stores params, paths, typed text, or file contents.
 
+### device.guide
+
+No parameters. The result is `{"format":"markdown","guide":"..."}`. The Markdown is UTF-8 and at most 4096 bytes. It tells Muse how to use this Mac: prefer `action.batch` with `capture_after` or `ui_tree_after`, prefer `ui.tree` plus `ui.action`, and use `screen.send_to_chat` for full-resolution chat images.
+
 ### screen.capture
 
 Captures the main display, a `display_id`, a `window_id`, or a `crop` rect `{x, y, width, height}` in logical Quartz global points (top-left origin, y down). Optional `max_width` and `max_height` fit the bitmap before encoding. `format` is `jpeg` (default), `png`, or `webp`. WebP is used only when ImageIO can encode it; otherwise the result is `unsupported_format: webp`. `quality` is 1–100 (default 80).
@@ -149,7 +153,7 @@ If Accessibility is not granted, the command returns `permission_denied: accessi
 
 ### input.keyboard
 
-`action` is `type_text`, `key_press`, or `shortcut`. `type_text` sends the full Unicode string, including composed characters, with `CGEventKeyboardSetUnicodeString`, split so a chunk never breaks a grapheme cluster or a surrogate pair. `shortcut` requires `key` and `modifiers`. `key_press` takes `key` and optional modifiers.
+`action` is `type_text`, `key_press`, or `shortcut`. `type_text` posts one `keyDown`/`keyUp` pair per `Character`, including composed characters, with `CGEventKeyboardSetUnicodeString`. `\n` and `\r` send Return (key code 36). `\t` sends Tab (key code 48). Optional `delay_ms` is the pause between characters (default 10, range 0...200). The result `events` count is `2 * charactersTyped`. `shortcut` requires `key` and `modifiers`. `key_press` takes `key` and optional modifiers.
 
 Named keys: `return`/`enter`, `tab`, `escape`/`esc`, `space`, `delete`/`backspace`, `forward_delete`/`del`, arrows (`up`, `down`, `left`, `right`), `home`, `end`, `page_up`, `page_down`, and `f1`–`f12`. Other characters are resolved with `UCKeyTranslate` on the active layout (`TISCopyCurrentKeyboardLayoutInputSource`), so `c`, `v`, and `/` follow that layout under Command. A US ANSI table is used only when layout data is unavailable. The result `keycode_method` is `layout`, `us_ansi_fallback`, `special_key`, or `unicode`. The same Accessibility check as the mouse applies.
 
@@ -243,7 +247,7 @@ The Accessibility check is the same as `ui.tree`: after parameter validation, `p
 
 Runs 1 to 30 UI steps in one invoke. Required `steps` is an array of objects. Each step has `command` and optional `params`. Allowed commands: `app.activate`, `app.launch`, `input.mouse`, `input.keyboard`, `ui.action`, `window.list`, `app.list`, `ui.tree`, and `wait`. Nested `action.batch`, `system.run`, `file.*`, `terminal.*`, and any other command return `illegal_argument` naming the step index and command.
 
-`wait` sleeps `delay_ms` (0 to 5000). Any other step may also set `delay_ms` on the step object; that sleep runs after the command. Total sleep in one batch is at most 15000 ms. The kill switch is checked before every step and during waits. Optional `stop_on_error` defaults to true. Optional `capture_after` is `true` or `{format, display, window_id, max_bytes}` and runs `screen.capture` after the steps. Optional `ui_tree_after` is `true` or `{pid, max_depth}` and runs `ui.tree` after the steps.
+`wait` sleeps `delay_ms` (0 to 5000). Any other step may also set `delay_ms` on the step object; that sleep runs after the command. Total sleep in one batch is at most 15000 ms. The kill switch is checked before every step and during waits. Optional `stop_on_error` defaults to true. Optional `capture_after` is a boolean and runs `screen.capture` after the steps. Optional `ui_tree_after` is a boolean and runs `ui.tree` after the steps. Optional tuning fields: `capture_format`, `capture_display`, `capture_window_id`, `capture_max_bytes`, `ui_tree_pid`, `ui_tree_max_depth`. Direct invokes may still pass `capture_after` or `ui_tree_after` as `"true"` / `"false"` or as an object.
 
 The success payload is `steps_executed`, `steps_total`, `total_ms`, `stopped_on_error`, and `results`. Each result is `{index, command, ok, ms, payload}` or `{index, command, ok, ms, error}`. Optional `screenshot` and `ui_tree` hold the post-capture data. Intermediate payloads, the screenshot, and the tree are trimmed if needed so the `link.result` JSON stays at most 256 KiB. GUI steps use the same main-thread dispatch as the standalone commands.
 

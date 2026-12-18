@@ -58,8 +58,8 @@ func platformCommandSpecs() -> [String: JSONValue] {
                 "from_y": field("number", "Drag start y."),
                 "to_x": field("number", "Drag end x."),
                 "to_y": field("number", "Drag end y."),
-                "delta_x": field("number", "Horizontal scroll amount."),
-                "delta_y": field("number", "Vertical scroll amount."),
+                "delta_x": field("integer", "Horizontal scroll amount."),
+                "delta_y": field("integer", "Vertical scroll amount."),
                 "unit": field("string", "Scroll unit: pixel or line. Default line."),
                 "button": field("string", "left, right, or middle."),
                 "modifiers": field("array", "cmd, ctrl, opt, shift, fn."),
@@ -80,6 +80,7 @@ func platformCommandSpecs() -> [String: JSONValue] {
                 "text": field("string", "Unicode text for type_text."),
                 "key": field("string", "Key name or character for key_press and shortcut."),
                 "modifiers": field("array", "cmd, ctrl, opt, shift, fn. Required for shortcut."),
+                "delay_ms": field("integer", "Pause between type_text characters. Default 10, range 0...200."),
             ]),
         ]),
         "window.list": .object([
@@ -154,7 +155,7 @@ func platformCommandSpecs() -> [String: JSONValue] {
                 "ref": field("string", "Path from ui.tree, such as w0/c2/b1. Do not combine with query or focused."),
                 "query": field("object", "role, title, title_contains, identifier, and index."),
                 "focused": field("boolean", "Target the focused element. Must be true."),
-                "value": field("any", "String, number, or bool for set_value."),
+                "value": field("string", "Value for set_value. Handler also accepts a number or bool."),
                 "x": field("number", "Quartz x for move_window."),
                 "y": field("number", "Quartz y for move_window."),
                 "width": field("number", "Point width for resize_window."),
@@ -238,7 +239,11 @@ func field(_ type: String, _ description: String) -> JSONValue {
 
 private func screenCaptureCommand(params: [String: JSONValue], timeoutMS: Int?) -> CommandResult {
     do {
-        let options = try parseCaptureOptions(params)
+        var parsed = try parseCaptureOptions(params)
+        if let maxBytes = try optionalPositiveInt(params, "max_bytes") {
+            parsed.byteBudget = min(maxBytes, ImageBudgetEncoder.maxBinaryBytes)
+        }
+        let options = parsed
         let timeout = commandTimeout(params: params, invoke: timeoutMS, defaultMS: 15_000, maxMS: 60_000)
         let capture = try SyncWait.value(timeout: timeout) {
             try await ScreenCapture.capture(options)
@@ -348,7 +353,11 @@ private func keyboardCommand(params: [String: JSONValue]) -> CommandResult {
         guard !events.isEmpty else {
             throw PlatformError.failed("could not build keyboard events")
         }
-        KeyboardInput.post(events)
+        if request.action == .typeText {
+            try postTypedEvents(events, delayMS: request.delayMS)
+        } else {
+            KeyboardInput.post(events)
+        }
         var payload: [String: JSONValue] = [
             "action": .string(keyboardActionName(request.action)),
             "keycode_method": .string(plan.method),
@@ -505,8 +514,49 @@ func parseKeyboardRequest(_ params: [String: JSONValue]) throws -> KeyboardReque
         action: action,
         text: try optionalString(params, "text"),
         key: try optionalString(params, "key"),
-        modifiers: try parseModifiers(params["modifiers"])
+        modifiers: try parseModifiers(params["modifiers"]),
+        delayMS: try parseTypeDelay(params)
     )
+}
+
+func parseTypeDelay(_ params: [String: JSONValue]) throws -> Int {
+    guard params["delay_ms"] != nil else { return 10 }
+    guard let value = try optionalInt(params, "delay_ms"), (0...200).contains(value) else {
+        throw PlatformError.invalidParams("delay_ms must be from 0 to 200")
+    }
+    return value
+}
+
+private func postTypedEvents(_ events: [CGEvent], delayMS: Int) throws {
+    var index = 0
+    while index < events.count {
+        if KillSwitch.shared.currentValue() {
+            throw PlatformError.failed(killSwitchError)
+        }
+        events[index].post(tap: .cghidEventTap)
+        if index + 1 < events.count {
+            events[index + 1].post(tap: .cghidEventTap)
+        }
+        index += 2
+        if index < events.count, delayMS > 0 {
+            try sleepTyping(delayMS)
+        }
+    }
+}
+
+private func sleepTyping(_ ms: Int) throws {
+    var remaining = ms
+    while remaining > 0 {
+        if KillSwitch.shared.currentValue() {
+            throw PlatformError.failed(killSwitchError)
+        }
+        let slice = min(remaining, 10)
+        Thread.sleep(forTimeInterval: TimeInterval(slice) / 1000)
+        remaining -= slice
+    }
+    if KillSwitch.shared.currentValue() {
+        throw PlatformError.failed(killSwitchError)
+    }
 }
 
 private func parseQuality(_ value: JSONValue?) throws -> Double {
