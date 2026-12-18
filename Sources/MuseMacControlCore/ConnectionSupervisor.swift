@@ -299,12 +299,19 @@ public actor ConnectionSupervisor: LinkControlling {
         let logger = logger
         let activity = activity
         let store = store
+        let box = SessionBox()
         let session = LinkSession(config: config) { command, params, timeout in
-            let result = CommandRegistry.run(command: command, params: params, timeoutMS: timeout)
+            let result = CommandRegistry.run(
+                command: command,
+                params: params,
+                timeoutMS: timeout,
+                chatSession: box.session
+            )
             if result.error != killSwitchError { counter.increment() }
             logCommand(command, ok: result.ok, logger: logger, activity: activity, secrets: store.secretValues())
             return result.jsonObject()
         }
+        box.session = session
         self.session = session
         publish(.connecting)
         Task {
@@ -398,7 +405,11 @@ public actor ConnectionSupervisor: LinkControlling {
     }
 }
 
-private func selectVM(_ vms: [VirtualMachine], preferred: String?) -> VirtualMachine? {
+final class SessionBox: @unchecked Sendable {
+    var session: LinkSession?
+}
+
+func selectVM(_ vms: [VirtualMachine], preferred: String?) -> VirtualMachine? {
     if let preferred, !preferred.isEmpty, let match = vms.first(where: { $0.vmID == preferred }) {
         return match
     }

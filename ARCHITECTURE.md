@@ -67,6 +67,8 @@ flowchart LR
 
 6. **`/link-control`**. Each JSON object is prefixed with a little-endian `uint32` length. A length of 0 is a keepalive and is not parsed. `link.register` is the first device message and includes `platform`, `device_family`, `model_id`, `is_wakeup_supported`, and the live `commands_v2` map. `link.invoke` runs a handler and answers with `link.result`. At most 4 invokes run at once. `link.unpaired` and `node.unpaired` end the session. Reconnect delay starts at 2 seconds and doubles up to 60 seconds. A session that stays up for 30 seconds resets the delay.
 
+7. **`/chat/stream`**. `LinkSession.sendImage` posts `POST /chat/stream` on the same Noise WebSocket, multiplexed by a fresh `stream_id`. Target service is daemon (`0`). Headers are `Content-Type: application/json`, `x-request-id`, and `x-app-id: musegadget`. JSON bodies of at most 64 KiB go in one `ApplicationRequest` with `end_body = true`. Larger bodies start with an empty request and follow with 16 KiB `BodyChunk` frames. The response is collected on that `stream_id` up to 1 MiB. Timeout is 60 seconds; timeout or cancellation sends a stream reset. Encryption and WebSocket send share one lock so Noise nonces stay ordered when a chat upload runs beside `/link-control`. `send_image` creates a user turn in Muse chat, so unbounded periodic polling must be avoided. Whether the image appears in the user's Muse chat is unverified.
+
 ## Payload budgets
 
 | Budget | Limit | Where it is enforced |
@@ -79,6 +81,7 @@ flowchart LR
 | Reassembly | 16 MiB and 60 seconds | `NoiseFrameDecoder` |
 | Command output | 96 KiB (`98304` bytes) per stream | `system.run`, with `truncated: true` |
 | Screenshot binary | 170 KiB (`174080` bytes) | `ImageBudgetEncoder` before base64 |
+| Chat image binary | 2 MiB (`2097152` bytes) | `send_image` validation; `screen.send_to_chat` capture budget |
 | `ui.tree` result JSON | 200000 bytes, caller default 180000 | UTF-8 size of `{"ok":true,"payload":...}` in `AXTreeEngine`. Requested `max_bytes` above 200000 is clamped. 200000 is below 220000, so `method` and `id` on `link.result` still fit under 256 KiB |
 | `terminal.read` data | 96000 bytes, then the 240 KiB JSON budget | `max_bytes` is clamped to 96000. Text is kept when the whole `link.result` fits in 240 KiB. Otherwise base64 is used when it carries more bytes, or the chunk is shortened on a UTF-8 boundary and `next_cursor` matches the bytes returned |
 | `file.read` / `file.write` chunk | 64 KiB (`65536` bytes) | Decoded chunk cap. `file.read` repeats the bytes in `data_b64` and `data_base64`; both fields plus JSON stay under 256 KiB |
@@ -97,7 +100,7 @@ Quartz global points and AppKit points share the primary display but not the ori
 
 `MuseMacControlPlatform` is the only target that imports ScreenCaptureKit, AppKit, ApplicationServices, and Carbon. It also imports `MuseProtocol` so an accessibility snapshot can be encoded as `JSONValue`. It captures images, plans CGEvents without posting them until a caller asks, lists windows, launches or activates applications, and reads or performs Accessibility actions. Planning and coordinate conversion do not require TCC. Accessibility calls run off the main thread. `NSWorkspace` lookups stay on the main thread.
 
-`MuseMacControlCore` depends on `MuseProtocol` and `MuseMacControlPlatform`. It owns the command schemas and dispatches `system.run`, `device.health`, `screen.capture`, `input.mouse`, `input.keyboard`, `window.list`, `app.list`, `app.launch`, `app.activate`, `ui.tree`, `ui.action`, `terminal.open`, `terminal.write`, `terminal.read`, `terminal.resize`, `terminal.signal`, `terminal.close`, `terminal.list`, `file.read`, and `file.write`. `macDeviceDescription` fills the wire fields the VM already understands: `platform = "macos"`, `device_family = "mac"`.
+`MuseMacControlCore` depends on `MuseProtocol` and `MuseMacControlPlatform`. It owns the command schemas and dispatches `system.run`, `device.health`, `screen.capture`, `screen.send_to_chat`, `input.mouse`, `input.keyboard`, `window.list`, `app.list`, `app.launch`, `app.activate`, `ui.tree`, `ui.action`, `terminal.open`, `terminal.write`, `terminal.read`, `terminal.resize`, `terminal.signal`, `terminal.close`, `terminal.list`, `file.read`, and `file.write`. `screen.send_to_chat` captures up to 2 MiB and calls `LinkSession.sendImage` on the live session. `macDeviceDescription` fills the wire fields the VM already understands: `platform = "macos"`, `device_family = "mac"`.
 
 ## Terminal sessions
 

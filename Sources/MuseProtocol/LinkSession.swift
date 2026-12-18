@@ -7,6 +7,8 @@ public enum LinkError: Error, Equatable {
     case timeout
     case upgradeRejected(Int)
     case handshakeFailed
+    case notConnected
+    case requestFailed(String)
 }
 
 public enum LinkOutcome: String, Sendable, Equatable {
@@ -167,6 +169,13 @@ public actor LinkSession {
     private var sleepContinuation: CheckedContinuation<Void, Never>?
     private var sleepTask: Task<Void, Never>?
     private var sleepGeneration: UInt64 = 0
+    private var liveNoise: NoiseTransport?
+    private var liveTransport: (any MuseTransport)?
+    private var controlStreamID: Int64?
+    private var sessionOpen = false
+    private var pendingRequests: [Int64: PendingHTTPRequest] = [:]
+    private var sendLockHeld = false
+    private var sendLockWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(config: LinkSessionConfig, handler: @escaping CommandHandler) {
         self.config = config
@@ -204,6 +213,28 @@ public actor LinkSession {
     /// Called off the actor. Must not call back into this session synchronously.
     public func setPhaseHandler(_ handler: (@Sendable (LinkPhase) -> Void)?) {
         phaseHandler = handler
+    }
+
+    /// Posts a picture on the existing Noise session as `POST /chat/stream`.
+    /// Creates a user turn in Muse chat. `sessionID` nil targets the main chat.
+    public func sendImage(
+        imageBytes: Data,
+        mimeType: String,
+        message: String = "",
+        filename: String? = nil,
+        sessionID: String? = nil
+    ) async throws -> ChatSendResult {
+        try checkImage(imageBytes, mimeType: mimeType)
+        guard sessionOpen, registeredAt != nil else { throw LinkError.notConnected }
+        let body = try encodeSendImageBody(
+            imageBytes: imageBytes,
+            mimeType: mimeType,
+            deviceID: config.device.nodeID,
+            message: message,
+            filename: filename,
+            sessionID: sessionID
+        )
+        return try await postChat(body)
     }
 
     /// Connect, serve invokes, and reconnect with backoff until stop, unpair, or cancellation.
@@ -332,10 +363,14 @@ public actor LinkSession {
 
     private func serve(_ transport: any MuseTransport) async throws -> LinkOutcome {
         let noise = try await handshake(transport)
-        let opened = try noise.startStreamRequest(method: "POST", path: MuseLimits.linkControlPath)
-        for frame in opened.frames {
-            try await transport.send(frame)
+        liveNoise = noise
+        liveTransport = transport
+        sessionOpen = true
+        defer { closeLiveSession() }
+        let opened = try await sendEncryptedFrames {
+            try noise.startStreamRequest(method: "POST", path: MuseLimits.linkControlPath)
         }
+        controlStreamID = opened.streamID
         let registerID = UUID().uuidString
         try await sendControl(
             noise: noise,
@@ -366,7 +401,10 @@ public actor LinkSession {
                 return .closed
             }
             guard let decrypted else { continue }
-            guard decrypted.streamID == opened.streamID else { continue }
+            if decrypted.streamID != opened.streamID {
+                handlePendingFrame(decrypted)
+                continue
+            }
 
             let payload: Data
             let ended: Bool
@@ -478,9 +516,214 @@ public actor LinkSession {
         message: [String: JSONValue]
     ) async throws {
         let payload = try encodeLinkControlJSON(.object(message))
-        let frames = try noise.encryptBodyChunk(streamID: streamID, data: payload)
-        for frame in frames {
-            try await transport.send(frame)
+        _ = transport
+        try await sendEncryptedBytes {
+            try noise.encryptBodyChunk(streamID: streamID, data: payload)
+        }
+    }
+
+    private func postChat(_ body: Data) async throws -> ChatSendResult {
+        guard sessionOpen, let noise = liveNoise else { throw LinkError.notConnected }
+        let headers = chatRequestHeaders()
+        let uploadInParts = body.count > MuseLimits.maxInlineRequestBytes
+        var streamID: Int64?
+        var completed = false
+        do {
+            if uploadInParts {
+                let opened = try await sendEncryptedFrames {
+                    let encrypted = try noise.startStreamRequest(
+                        method: "POST",
+                        path: MuseLimits.chatStreamPath,
+                        service: .daemon,
+                        headers: headers
+                    )
+                    self.beginPending(encrypted.streamID)
+                    return encrypted
+                }
+                streamID = opened.streamID
+                var offset = 0
+                while offset < body.count {
+                    let end = min(offset + MuseLimits.chatRequestChunkBytes, body.count)
+                    let part = body.subdata(in: offset..<end)
+                    let last = end == body.count
+                    let chunkStream = opened.streamID
+                    try await sendEncryptedBytes {
+                        try noise.encryptBodyChunk(
+                            streamID: chunkStream,
+                            data: part,
+                            service: .daemon,
+                            endBody: last
+                        )
+                    }
+                    offset = end
+                }
+            } else {
+                let opened = try await sendEncryptedFrames {
+                    let encrypted = try noise.encryptHTTPRequest(
+                        method: "POST",
+                        path: MuseLimits.chatStreamPath,
+                        body: body,
+                        service: .daemon,
+                        headers: headers
+                    )
+                    self.beginPending(encrypted.streamID)
+                    return encrypted
+                }
+                streamID = opened.streamID
+            }
+            guard let streamID else { throw LinkError.requestFailed("missing stream id") }
+            let reply = try await waitForPending(streamID, timeout: MuseLimits.chatRequestTimeout)
+            completed = true
+            pendingRequests.removeValue(forKey: streamID)
+            return ChatSendResult(
+                ok: (200..<300).contains(reply.status),
+                status: reply.status,
+                response: decodeChatResponse(reply.body)
+            )
+        } catch {
+            if let streamID {
+                pendingRequests.removeValue(forKey: streamID)
+                if !completed, sessionOpen {
+                    try? await sendReset(streamID)
+                }
+            }
+            throw error
+        }
+    }
+
+    private func sendReset(_ streamID: Int64) async throws {
+        guard let noise = liveNoise else { return }
+        try await sendEncryptedBytes {
+            try noise.encryptReset(streamID: streamID, service: .daemon, reason: "request ended")
+        }
+    }
+
+    private func beginPending(_ streamID: Int64) {
+        pendingRequests[streamID] = PendingHTTPRequest()
+    }
+
+    private func handlePendingFrame(_ frame: DecryptedFrame) {
+        guard let request = pendingRequests[frame.streamID] else { return }
+        request.apply(frame)
+        if let finished = request.finished, let continuation = request.continuation {
+            request.continuation = nil
+            continuation.resume(with: finished)
+        }
+    }
+
+    private func waitForPending(_ streamID: Int64, timeout: TimeInterval) async throws -> HTTPReply {
+        try await withThrowingTaskGroup(of: HTTPReply.self) { group in
+            group.addTask {
+                try await self.awaitPending(streamID)
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(timeout))
+                throw LinkError.timeout
+            }
+            guard let reply = try await group.next() else { throw LinkError.timeout }
+            group.cancelAll()
+            return reply
+        }
+    }
+
+    private func awaitPending(_ streamID: Int64) async throws -> HTTPReply {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HTTPReply, Error>) in
+                guard let request = pendingRequests[streamID] else {
+                    continuation.resume(throwing: LinkError.closed)
+                    return
+                }
+                if let finished = request.finished {
+                    continuation.resume(with: finished)
+                    return
+                }
+                request.continuation = continuation
+            }
+        } onCancel: {
+            Task { await self.cancelPending(streamID) }
+        }
+    }
+
+    private func cancelPending(_ streamID: Int64) {
+        guard let request = pendingRequests[streamID] else { return }
+        if request.finished == nil {
+            request.finished = .failure(LinkError.timeout)
+        }
+        if let continuation = request.continuation {
+            request.continuation = nil
+            continuation.resume(throwing: LinkError.timeout)
+        }
+    }
+
+    private func sendEncryptedFrames(_ encrypt: () throws -> EncryptedFrames) async throws -> EncryptedFrames {
+        await acquireSendLock()
+        defer { releaseSendLock() }
+        guard sessionOpen, let transport = liveTransport else { throw LinkError.notConnected }
+        do {
+            let encrypted = try encrypt()
+            for frame in encrypted.frames {
+                try await transport.send(frame)
+            }
+            return encrypted
+        } catch {
+            await failLiveSend()
+            throw error
+        }
+    }
+
+    private func sendEncryptedBytes(_ encrypt: () throws -> [Data]) async throws {
+        await acquireSendLock()
+        defer { releaseSendLock() }
+        guard sessionOpen, let transport = liveTransport else { throw LinkError.notConnected }
+        do {
+            let frames = try encrypt()
+            for frame in frames {
+                try await transport.send(frame)
+            }
+        } catch {
+            await failLiveSend()
+            throw error
+        }
+    }
+
+    private func acquireSendLock() async {
+        if !sendLockHeld {
+            sendLockHeld = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            sendLockWaiters.append(continuation)
+        }
+    }
+
+    private func releaseSendLock() {
+        if sendLockWaiters.isEmpty {
+            sendLockHeld = false
+        } else {
+            let next = sendLockWaiters.removeFirst()
+            next.resume()
+        }
+    }
+
+    private func failLiveSend() async {
+        sessionOpen = false
+        failPending(LinkError.closed)
+        await liveTransport?.close()
+    }
+
+    private func closeLiveSession() {
+        sessionOpen = false
+        liveNoise = nil
+        liveTransport = nil
+        controlStreamID = nil
+        failPending(LinkError.closed)
+    }
+
+    private func failPending(_ error: Error) {
+        let pending = pendingRequests
+        pendingRequests.removeAll()
+        for (_, request) in pending {
+            request.continuation?.resume(throwing: error)
         }
     }
 
@@ -500,6 +743,51 @@ public actor LinkSession {
     private func cancelInvokes() {
         for task in invokeTasks { task.cancel() }
         invokeTasks.removeAll()
+    }
+}
+
+struct HTTPReply: Sendable, Equatable {
+    var status: Int
+    var body: Data
+}
+
+final class PendingHTTPRequest: @unchecked Sendable {
+    var status = 0
+    var body = Data()
+    var finished: Result<HTTPReply, Error>?
+    var continuation: CheckedContinuation<HTTPReply, Error>?
+
+    func apply(_ frame: DecryptedFrame) {
+        if finished != nil { return }
+        let data: Data
+        let ended: Bool
+        switch frame.kind {
+        case .reset(let reset):
+            finished = .failure(LinkError.requestFailed("stream reset: \(reset.reason)"))
+            return
+        case .response(let response):
+            if status != 0 || !(100...599).contains(Int(response.status)) {
+                finished = .failure(LinkError.requestFailed("invalid or duplicate response head"))
+                return
+            }
+            status = Int(response.status)
+            data = response.body
+            ended = response.endBody
+        case .bodyChunk(let chunk) where status != 0:
+            data = chunk.data
+            ended = chunk.endBody
+        default:
+            finished = .failure(LinkError.requestFailed("response body before head"))
+            return
+        }
+        if body.count + data.count > MuseLimits.maxChatResponseBytes {
+            finished = .failure(LinkError.requestFailed("response too large"))
+            return
+        }
+        body.append(data)
+        if ended {
+            finished = .success(HTTPReply(status: status, body: body))
+        }
     }
 }
 

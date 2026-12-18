@@ -22,6 +22,7 @@ public enum CLICommand: Sendable, Equatable {
     case uninstallLaunchAgent(dryRun: Bool)
     case showOnboarding
     case preview(PreviewScreen, screenshot: String?)
+    case sendImage(path: String, message: String?)
 }
 
 public enum CLIParseError: Error, Equatable {
@@ -33,6 +34,7 @@ public func parseCLI(_ arguments: [String]) -> Result<CLICommand, CLIParseError>
     var dryRun = false
     var command: CLICommand?
     var screenshot: String?
+    var message: String?
     var index = 0
     while index < arguments.count {
         let argument = arguments[index]
@@ -85,6 +87,15 @@ public func parseCLI(_ arguments: [String]) -> Result<CLICommand, CLIParseError>
             index += 1
             guard index < arguments.count, !arguments[index].hasPrefix("-") else { return .failure(.usage) }
             screenshot = arguments[index]
+        case "--send-image":
+            if command != nil { return .failure(.usage) }
+            index += 1
+            guard index < arguments.count, !arguments[index].hasPrefix("-") else { return .failure(.usage) }
+            command = .sendImage(path: arguments[index], message: nil)
+        case "--message":
+            index += 1
+            guard index < arguments.count else { return .failure(.usage) }
+            message = arguments[index]
         default:
             return .failure(.usage)
         }
@@ -104,6 +115,10 @@ public func parseCLI(_ arguments: [String]) -> Result<CLICommand, CLIParseError>
         guard case .preview(let screen, _) = command else { return .failure(.usage) }
         return .success(.preview(screen, screenshot: screenshot))
     }
+    if let message {
+        guard case .sendImage(let path, _) = command else { return .failure(.usage) }
+        return .success(.sendImage(path: path, message: message))
+    }
     return .success(command ?? .gui)
 }
 
@@ -120,6 +135,7 @@ public func cliUsage() -> String {
       MuseMacControl --headless
       MuseMacControl --show-onboarding
       MuseMacControl --preview-ui <screen> [--screenshot-out <path>]
+      MuseMacControl --send-image <path> [--message <text>]
 
     --version              Print the version and exit.
     --health               Print device.health JSON and exit.
@@ -137,6 +153,8 @@ public func cliUsage() -> String {
                            onboarding-ready, dashboard.
     --screenshot-out <path>
                            With --preview-ui, write a 2x PNG of that screen and exit.
+    --send-image <path>    Post a JPEG, PNG, GIF, or WebP file to Muse chat and exit.
+                           Uses Keychain credentials. --message adds optional chat text.
     --help                 Print this text.
 
     With no flag, the menu-bar app starts. The login item starts that same app with no arguments.

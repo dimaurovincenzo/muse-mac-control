@@ -10,6 +10,8 @@ public struct CaptureOptions: Sendable, Equatable {
     public var maxHeight: Int?
     public var format: ImageFormat
     public var quality: Double
+    /// Encoded binary cap. `screen.capture` keeps the 170 KiB `/link-control` budget.
+    public var byteBudget: Int
 
     public init(
         displayID: UInt32? = nil,
@@ -18,7 +20,8 @@ public struct CaptureOptions: Sendable, Equatable {
         maxWidth: Int? = nil,
         maxHeight: Int? = nil,
         format: ImageFormat = .jpeg,
-        quality: Double = 0.8
+        quality: Double = 0.8,
+        byteBudget: Int = ImageBudgetEncoder.maxBinaryBytes
     ) {
         self.displayID = displayID
         self.windowID = windowID
@@ -27,6 +30,7 @@ public struct CaptureOptions: Sendable, Equatable {
         self.maxHeight = maxHeight
         self.format = format
         self.quality = quality
+        self.byteBudget = byteBudget
     }
 }
 
@@ -87,7 +91,8 @@ public enum ScreenCapture {
                 format: options.format,
                 quality: options.quality,
                 maxPixelWidth: options.maxWidth,
-                maxPixelHeight: options.maxHeight
+                maxPixelHeight: options.maxHeight,
+                byteBudget: options.byteBudget
             )
         } catch let error as ImageEncodeError {
             switch error {

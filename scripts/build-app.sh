@@ -24,12 +24,14 @@ if [[ ! -x "$BIN" ]]; then
 fi
 
 APP="$ROOT/dist/MuseMacControl.app"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
-cp "$BIN" "$APP/Contents/MacOS/MuseMacControl"
-chmod +x "$APP/Contents/MacOS/MuseMacControl"
+STAGE="$ROOT/dist/MuseMacControl.app.staging"
+PREV="$ROOT/dist/MuseMacControl.app.previous"
+rm -rf "$STAGE"
+mkdir -p "$STAGE/Contents/MacOS"
+cp "$BIN" "$STAGE/Contents/MacOS/MuseMacControl"
+chmod +x "$STAGE/Contents/MacOS/MuseMacControl"
 
-cat > "$APP/Contents/Info.plist" <<EOF
+cat > "$STAGE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -81,6 +83,12 @@ else
   fi
 fi
 
-codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
-codesign --verify --deep --strict "$APP"
+codesign --force --sign "$IDENTITY" --timestamp=none "$STAGE"
+codesign --verify --deep --strict "$STAGE"
+rm -rf "$PREV"
+if [[ -d "$APP" ]]; then
+  mv "$APP" "$PREV"
+fi
+mv "$STAGE" "$APP"
+rm -rf "$PREV"
 echo "verified: $APP"

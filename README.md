@@ -31,7 +31,7 @@ flowchart LR
 
 Sign-in is native: email or phone, optional region, one-time code, then account choice or two-factor when Muse asks for it, then a gadget SDK token minted into the Keychain. **Import from muse-auth JSON…** still reads a file you pick. Credentials that are already stored show an **Already Signed In** banner with present or absent only.
 
-The control panel is the daily surface: connection pill, kill switch, uptime, command count, PTY sessions, the 20 exposed commands, permission status, connect and disconnect, launch at login, and a redacted activity log.
+The control panel is the daily surface: connection pill, kill switch, uptime, command count, PTY sessions, the 21 exposed commands, permission status, connect and disconnect, launch at login, and a redacted activity log.
 
 The pictures below are rendered from synthetic demo data. They do not come from a Keychain, a network call, or a real machine name.
 
@@ -128,6 +128,16 @@ The encoder lowers JPEG quality, then scales the bitmap down, until the binary i
 Result fields: `image_base64`, `mime_type`, `byte_size`, `image_width`, `image_height`, `logical_bounds` `{x, y, width, height}` (Quartz points), `scale_factor`, `image_to_logical_scale`, and `display_id` or `window_id` when the capture is a single display or window. `scale_factor` is source pixels per logical point before any budget downscale (2.0 on a Retina display captured at native resolution). `image_to_logical_scale` is encoded pixels per logical point after that downscale. A crop that spans more than one display omits `display_id`.
 
 If Screen Recording is not granted, the command returns `permission_denied: screen_recording`. It checks `CGPreflightScreenCaptureAccess` and does not call `CGRequestScreenCaptureAccess`.
+
+### screen.send_to_chat
+
+Captures the screen with the same ScreenCaptureKit path as `screen.capture`, then posts the image to Muse chat with `LinkSession.sendImage`. The encoded JPEG or PNG may be up to 2 MiB (`2097152` bytes). The 170 KiB `/link-control` screenshot cap does not apply, because the image travels on `POST /chat/stream` of the existing Noise session.
+
+Optional `message` is chat text. Optional `session_id` targets a side chat; omit it for the main chat. Capture selectors match `screen.capture`: `display_id`, `window_id`, `crop`, `max_width`, `max_height`, `format` (`jpeg` or `png`), `quality`, and `timeout_ms`.
+
+The result stays small: `status`, `byte_size`, `image_width`, `image_height`, and `mime_type`. The image itself is not returned on `/link-control`.
+
+`send_image` creates a user turn in Muse chat. Do not poll `screen.send_to_chat` on an unbounded timer. Whether the image actually appears in the user's Muse chat is unverified.
 
 ### input.mouse
 
@@ -315,6 +325,7 @@ One command per invocation. An unknown flag, a second command, or `--dry-run` wi
 | `--show-onboarding` | Menu-bar app, and open Setup immediately. |
 | `--preview-ui <screen>` | Open one screen filled with synthetic demo data. No Keychain and no network. Screens: `onboarding-welcome`, `onboarding-auth`, `onboarding-permissions`, `onboarding-ready`, `dashboard`. An unknown screen exits 2. |
 | `--screenshot-out <path>` | With `--preview-ui`, write a 2x PNG (onboarding 1520×1120, dashboard 1640×1240) and exit 0. No window is left open. |
+| `--send-image <path>` | One-shot `send_image` of a JPEG, PNG, GIF, or WebP file using Keychain credentials. Optional `--message <text>`. Prints status JSON and no secrets. |
 
 ## Configuration
 
@@ -334,6 +345,7 @@ The HTTP API base URL is `https://api.muse.ai` unless a caller of `MuseAPIClient
 These are not verified by the automated suite or by the local smoke checks:
 
 - A live VM WebSocket, Noise handshake, and `link.invoke` against Muse.
+- Whether `send_image` / `screen.send_to_chat` actually shows the picture in the user's Muse chat.
 - The system TCC prompt UI and a grant that sticks after restart.
 - A Keychain access prompt. The suite uses an in-memory credential backend. `--status` on a machine with no items for this service only looks up missing items.
 - A real LaunchAgent install. Tests write a temporary directory. `--dry-run` does not call `launchctl`.

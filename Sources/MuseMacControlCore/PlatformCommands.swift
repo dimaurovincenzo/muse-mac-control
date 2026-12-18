@@ -22,6 +22,25 @@ func platformCommandSpecs() -> [String: JSONValue] {
             ]),
             "timeout_ms": .int(60_000),
         ]),
+        "screen.send_to_chat": .object([
+            "description": .string(
+                "Capture the screen as JPEG or PNG up to 2 MiB and post it to Muse chat. Creates a user turn. Do not poll this in a loop."
+            ),
+            "required": .object([:]),
+            "optional": .object([
+                "message": field("string", "Optional chat text sent with the image."),
+                "session_id": field("string", "Side chat id. Omit to use the main chat."),
+                "display_id": field("integer", "Display to capture. Default: main display."),
+                "window_id": field("integer", "Capture this window instead of a display."),
+                "crop": field("object", "Quartz top-left rect in points: x, y, width, height."),
+                "max_width": field("integer", "Fit the image inside this pixel width."),
+                "max_height": field("integer", "Fit the image inside this pixel height."),
+                "format": field("string", "jpeg (default) or png."),
+                "quality": field("number", "Lossy quality from 1 to 100. Default 80."),
+                "timeout_ms": field("integer", "Capture deadline. Default 15000, max 60000."),
+            ]),
+            "timeout_ms": .int(120_000),
+        ]),
         "input.mouse": .object([
             "description": .string(
                 "Move, click, drag, or scroll. x and y are Quartz points, or image pixels when from_image is set."
@@ -152,10 +171,17 @@ func platformCommandSpecs() -> [String: JSONValue] {
     return specs
 }
 
-func runPlatformCommand(command: String, params: [String: JSONValue], timeoutMS: Int?) -> CommandResult? {
+func runPlatformCommand(
+    command: String,
+    params: [String: JSONValue],
+    timeoutMS: Int?,
+    chatSession: LinkSession? = nil
+) -> CommandResult? {
     switch command {
     case "screen.capture":
         return screenCaptureCommand(params: params, timeoutMS: timeoutMS)
+    case "screen.send_to_chat":
+        return screenSendToChatCommand(params: params, timeoutMS: timeoutMS, chatSession: chatSession)
     case "input.mouse":
         return mouseCommand(params: params)
     case "input.keyboard":
@@ -219,6 +245,67 @@ private func screenCaptureCommand(params: [String: JSONValue], timeoutMS: Int?) 
         return .success(captureResultPayload(capture))
     } catch {
         return commandFailure(error)
+    }
+}
+
+private func screenSendToChatCommand(
+    params: [String: JSONValue],
+    timeoutMS: Int?,
+    chatSession: LinkSession?
+) -> CommandResult {
+    do {
+        var parsed = try parseCaptureOptions(params)
+        if parsed.format == .webp {
+            throw PlatformError.unsupportedFormat("webp")
+        }
+        parsed.byteBudget = MuseLimits.maxImageBytes
+        let options = parsed
+        let message = try optionalString(params, "message") ?? ""
+        let sessionID = try optionalString(params, "session_id")
+        guard let session = chatSession else {
+            throw PlatformError.failed("Muse session is not connected")
+        }
+        let captureTimeout = commandTimeout(params: params, invoke: timeoutMS, defaultMS: 15_000, maxMS: 60_000)
+        let capture = try SyncWait.value(timeout: captureTimeout) {
+            try await ScreenCapture.capture(options)
+        }
+        try checkImage(capture.data, mimeType: capture.mimeType)
+        let filename = options.format == .png ? "screen.png" : "screen.jpg"
+        let sent = try SyncWait.value(timeout: MuseLimits.chatRequestTimeout + 5) {
+            try await session.sendImage(
+                imageBytes: capture.data,
+                mimeType: capture.mimeType,
+                message: message,
+                filename: filename,
+                sessionID: sessionID
+            )
+        }
+        return .success([
+            "status": .int(sent.status),
+            "byte_size": .int(capture.byteSize),
+            "image_width": .int(capture.imageWidth),
+            "image_height": .int(capture.imageHeight),
+            "mime_type": .string(capture.mimeType),
+        ])
+    } catch let error as ChatImageError {
+        return .failure(error.message)
+    } catch let error as LinkError {
+        return .failure(linkFailure(error))
+    } catch {
+        return commandFailure(error)
+    }
+}
+
+private func linkFailure(_ error: LinkError) -> String {
+    switch error {
+    case .notConnected:
+        return "failed: Muse session is not connected"
+    case .timeout:
+        return "timeout: chat request exceeded the time limit"
+    case .requestFailed(let detail):
+        return "failed: \(detail)"
+    default:
+        return "failed: chat request failed"
     }
 }
 

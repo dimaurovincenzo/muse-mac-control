@@ -62,6 +62,8 @@ enum MuseMacControlMain {
                 launchGUI()
             case .preview(let screen, let screenshot):
                 runPreview(screen: screen, screenshotPath: screenshot)
+            case .sendImage(let path, let message):
+                exit(sendImageCLIBlocking(path: path, message: message, store: liveStore()))
             }
         }
     }

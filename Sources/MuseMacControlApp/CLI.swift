@@ -4,6 +4,21 @@ import MuseMacControlCore
 import MuseMacControlPlatform
 import MuseProtocol
 
+func sendImageCLIBlocking(path: String, message: String?, store: CredentialStore) -> Int32 {
+    let box = SendImageExitBox()
+    let semaphore = DispatchSemaphore(value: 0)
+    Task {
+        box.code = await sendImageCLI(path: path, message: message, store: store)
+        semaphore.signal()
+    }
+    semaphore.wait()
+    return box.code
+}
+
+private final class SendImageExitBox: @unchecked Sendable {
+    var code: Int32 = 1
+}
+
 func printPermissionReport() {
     let report = currentPermissions()
     print("screen_recording: \(report.screenRecording ? "granted" : "missing")")

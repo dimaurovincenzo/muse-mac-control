@@ -31,6 +31,19 @@ public enum MuseLimits {
 
     public static let noisePath = "/v1/noise"
     public static let linkControlPath = "/link-control"
+    /// Device-originated chat posts, including `send_image`.
+    public static let chatStreamPath = "/chat/stream"
+    public static let chatAppID = "musegadget"
+    /// Buffered `/chat/stream` request timeout.
+    public static let chatRequestTimeout: TimeInterval = 60
+    /// Collected `/chat/stream` response body cap.
+    public static let maxChatResponseBytes = 1024 * 1024
+    /// JSON bodies larger than this are sent as 16 KiB `BodyChunk` frames.
+    public static let maxInlineRequestBytes = 64 * 1024
+    public static let chatRequestChunkBytes = 16 * 1024
+    /// Raw image bytes accepted by `send_image`. 2 MiB exact is allowed.
+    public static let maxImageBytes = 2 * 1024 * 1024
+    public static let imageMIMETypes = ["image/jpeg", "image/png", "image/gif", "image/webp"]
     public static let defaultAPIBaseURL = "https://api.muse.ai"
     /// Used when a credential import does not include `noise_host`.
     public static let defaultNoiseHost = "hatch.metaaivm.com"

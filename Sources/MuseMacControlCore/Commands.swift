@@ -70,15 +70,32 @@ public enum CommandRegistry {
         return commands
     }
 
-    public static func run(command: String, params: [String: JSONValue], timeoutMS: Int?) -> CommandResult {
+    public static func run(
+        command: String,
+        params: [String: JSONValue],
+        timeoutMS: Int?,
+        chatSession: LinkSession? = nil
+    ) -> CommandResult {
         if KillSwitch.shared.isActive() {
             return .failure(killSwitchError)
         }
-        return OutboundBudget.enforce(dispatch(command: command, params: params, timeoutMS: timeoutMS))
+        return OutboundBudget.enforce(
+            dispatch(command: command, params: params, timeoutMS: timeoutMS, chatSession: chatSession)
+        )
     }
 
-    private static func dispatch(command: String, params: [String: JSONValue], timeoutMS: Int?) -> CommandResult {
-        if let result = runPlatformCommand(command: command, params: params, timeoutMS: timeoutMS) {
+    private static func dispatch(
+        command: String,
+        params: [String: JSONValue],
+        timeoutMS: Int?,
+        chatSession: LinkSession?
+    ) -> CommandResult {
+        if let result = runPlatformCommand(
+            command: command,
+            params: params,
+            timeoutMS: timeoutMS,
+            chatSession: chatSession
+        ) {
             return result
         }
         switch command {
