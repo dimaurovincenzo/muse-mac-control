@@ -177,7 +177,7 @@ struct Phase6Tests {
         #expect(ConnectionCheck.summary(hasCredentials: true, status: 401, virtualMachines: 0) == "The device token was rejected.")
         #expect(ConnectionCheck.summary(hasCredentials: true, status: 200, virtualMachines: 0) == "No virtual machines were returned.")
         #expect(ConnectionCheck.summary(hasCredentials: true, status: 200, virtualMachines: 2) == "Found 2 virtual machine(s).")
-        #expect(CommandRegistry.capabilityCount == 21)
+        #expect(CommandRegistry.capabilityCount == 22)
     }
 
     @Test func cliParsesOnboardingPreviewAndRejectsUnknownScreens() {

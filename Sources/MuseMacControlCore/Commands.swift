@@ -76,20 +76,38 @@ public enum CommandRegistry {
         timeoutMS: Int?,
         chatSession: LinkSession? = nil
     ) -> CommandResult {
-        if KillSwitch.shared.isActive() {
-            return .failure(killSwitchError)
-        }
-        return OutboundBudget.enforce(
-            dispatch(command: command, params: params, timeoutMS: timeoutMS, chatSession: chatSession)
-        )
+        runTimed(command: command, params: params, timeoutMS: timeoutMS, chatSession: chatSession).result
     }
 
-    private static func dispatch(
+    public static func runTimed(
+        command: String,
+        params: [String: JSONValue],
+        timeoutMS: Int?,
+        chatSession: LinkSession? = nil
+    ) -> (result: CommandResult, telemetry: TelemetryEntry) {
+        let started = CommandTelemetry.shared.begin()
+        let result: CommandResult
+        if KillSwitch.shared.isActive() {
+            result = .failure(killSwitchError)
+        } else {
+            result = OutboundBudget.enforce(
+                execute(command: command, params: params, timeoutMS: timeoutMS, chatSession: chatSession)
+            )
+        }
+        let telemetry = CommandTelemetry.shared.finish(command: command, ok: result.ok, started: started)
+        return (result, telemetry)
+    }
+
+    /// Runs one command without recording telemetry or applying the outer invoke budget.
+    static func execute(
         command: String,
         params: [String: JSONValue],
         timeoutMS: Int?,
         chatSession: LinkSession?
     ) -> CommandResult {
+        if command == "action.batch" {
+            return ActionBatch.run(params: params, timeoutMS: timeoutMS)
+        }
         if let result = runPlatformCommand(
             command: command,
             params: params,

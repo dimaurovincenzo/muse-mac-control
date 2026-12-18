@@ -86,9 +86,11 @@ func logCommand(
     ok: Bool,
     logger: RedactingLogger,
     activity: ActivityLog,
-    secrets: [String]
+    secrets: [String],
+    execMS: Int = 0,
+    gapMS: Int = 0
 ) {
-    let summary = redactedCommandSummary(name: name, ok: ok, secrets: secrets)
+    let summary = "\(redactedCommandSummary(name: name, ok: ok, secrets: secrets)) (exec=\(execMS)ms, gap=\(gapMS)ms)"
     logger.info("command: \(summary)")
     activity.append(level: .info, category: "command", message: summary)
 }

@@ -168,6 +168,7 @@ func platformCommandSpecs() -> [String: JSONValue] {
     for (name, spec) in terminalAndFileCommandSpecs() {
         specs[name] = spec
     }
+    specs["action.batch"] = ActionBatch.spec()
     return specs
 }
 

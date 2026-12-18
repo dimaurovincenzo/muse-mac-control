@@ -38,6 +38,7 @@ func printStatus(store: CredentialStore) {
     let label = Bundle.main.bundleIdentifier ?? museMacControlBundleID
     let installed = LaunchAgentFiles.isInstalled(directory: launchAgentsDirectory(), label: label)
     print("launch_agent: \(installed ? "installed" : "not installed")")
+    print("telemetry: \(CommandTelemetry.shared.compactSummary())")
     printPermissionReport()
 }
 

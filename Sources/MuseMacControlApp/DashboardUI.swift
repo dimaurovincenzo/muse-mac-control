@@ -9,6 +9,7 @@ struct DashboardContent: Equatable {
     var killSwitch: Bool
     var uptime: String
     var commands: Int
+    var telemetry: String
     var ptySessions: Int
     var capabilities: Int
     var permissions: [PermissionCardModel]
@@ -35,6 +36,7 @@ final class DashboardModel: ObservableObject {
             killSwitch: false,
             uptime: "12:40",
             commands: 18,
+            telemetry: "18 commands, avg exec 4ms, avg gap 1840ms",
             ptySessions: 1,
             capabilities: CommandRegistry.capabilityCount,
             permissions: [
@@ -61,6 +63,7 @@ final class DashboardModel: ObservableObject {
             killSwitch: false,
             uptime: "00:00",
             commands: 0,
+            telemetry: CommandTelemetry.shared.compactSummary(),
             ptySessions: 0,
             capabilities: CommandRegistry.capabilityCount,
             permissions: [],
@@ -95,6 +98,7 @@ final class DashboardModel: ObservableObject {
             killSwitch: KillSwitch.shared.isActive(),
             uptime: formatUptime(status.uptime()),
             commands: status.commandsExecuted,
+            telemetry: CommandTelemetry.shared.compactSummary(),
             ptySessions: activeTerminalSessionCount(),
             capabilities: CommandRegistry.capabilityCount,
             permissions: permissionCards(from: currentPermissions()),
@@ -226,7 +230,7 @@ struct DashboardView: View {
     private var metrics: some View {
         HStack(spacing: 10) {
             MetricCard(title: "Status", value: connectionTitle(model.content.state), caption: "Uptime \(model.content.uptime)")
-            MetricCard(title: "Commands", value: "\(model.content.commands)", caption: "Executed")
+            MetricCard(title: "Commands", value: "\(model.content.commands)", caption: model.content.telemetry)
             MetricCard(title: "PTY Sessions", value: "\(model.content.ptySessions)", caption: "Active")
             MetricCard(title: "Capabilities", value: "\(model.content.capabilities)", caption: "Commands exposed")
         }

@@ -117,7 +117,7 @@ Required `command` is a non-empty shell line. Optional `cwd` defaults to the cur
 
 ### device.health
 
-No parameters. The result may include `version`, `hostname`, `uptime_s`, `load` (1, 5, and 15 minutes), `memory_mb` `{total, available}`, `disk_gb` `{total, free}`, `cpu` `{user, system, idle, nice}`, and `model` when it is not the fallback string `mac`.
+No parameters. The result may include `version`, `hostname`, `uptime_s`, `load` (1, 5, and 15 minutes), `memory_mb` `{total, available}`, `disk_gb` `{total, free}`, `cpu` `{user, system, idle, nice}`, and `model` when it is not the fallback string `mac`. It also includes `telemetry` `{total_commands, recent_count, avg_exec_ms, avg_gap_ms, last_commands}`. Each `last_commands` item has `command`, `ok`, `exec_ms`, and `since_prev_ms`. Telemetry never stores params, paths, typed text, or file contents.
 
 ### screen.capture
 
@@ -238,6 +238,16 @@ An action that the element does not list returns `action_unsupported`. An attrib
 | not enough precision | `not_enough_precision: ...` |
 
 The Accessibility check is the same as `ui.tree`: after parameter validation, `permission_denied: accessibility` when the process is not trusted, and no prompt.
+
+### action.batch
+
+Runs 1 to 30 UI steps in one invoke. Required `steps` is an array of objects. Each step has `command` and optional `params`. Allowed commands: `app.activate`, `app.launch`, `input.mouse`, `input.keyboard`, `ui.action`, `window.list`, `app.list`, `ui.tree`, and `wait`. Nested `action.batch`, `system.run`, `file.*`, `terminal.*`, and any other command return `illegal_argument` naming the step index and command.
+
+`wait` sleeps `delay_ms` (0 to 5000). Any other step may also set `delay_ms` on the step object; that sleep runs after the command. Total sleep in one batch is at most 15000 ms. The kill switch is checked before every step and during waits. Optional `stop_on_error` defaults to true. Optional `capture_after` is `true` or `{format, display, window_id, max_bytes}` and runs `screen.capture` after the steps. Optional `ui_tree_after` is `true` or `{pid, max_depth}` and runs `ui.tree` after the steps.
+
+The success payload is `steps_executed`, `steps_total`, `total_ms`, `stopped_on_error`, and `results`. Each result is `{index, command, ok, ms, payload}` or `{index, command, ok, ms, error}`. Optional `screenshot` and `ui_tree` hold the post-capture data. Intermediate payloads, the screenshot, and the tree are trimmed if needed so the `link.result` JSON stays at most 256 KiB. GUI steps use the same main-thread dispatch as the standalone commands.
+
+Each invoke is timed. Logs look like `command: input.mouse ok (exec=4ms, gap=1840ms)`. `gap` is the milliseconds from the previous command finish to this command start.
 
 ### terminal.open, terminal.write, terminal.read, terminal.resize, terminal.signal, terminal.close, terminal.list
 

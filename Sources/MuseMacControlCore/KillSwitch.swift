@@ -71,6 +71,11 @@ public final class KillSwitch: @unchecked Sendable {
         return store.load()
     }
 
+    /// Reads the store without the `whileActive` gate so a wait loop can observe the switch.
+    public func currentValue() -> Bool {
+        store.load()
+    }
+
     public func setActive(_ active: Bool) {
         lock.lock()
         defer { lock.unlock() }

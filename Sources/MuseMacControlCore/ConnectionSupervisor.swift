@@ -226,7 +226,16 @@ public actor ConnectionSupervisor: LinkControlling {
     }
 
     func recordCommandOutcome(name: String, ok: Bool) {
-        logCommand(name, ok: ok, logger: logger, activity: activity, secrets: store.secretValues())
+        let last = CommandTelemetry.shared.snapshot().last
+        logCommand(
+            name,
+            ok: ok,
+            logger: logger,
+            activity: activity,
+            secrets: store.secretValues(),
+            execMS: last?.execMS ?? 0,
+            gapMS: last?.sincePrevMS ?? 0
+        )
     }
 
     private func performConnect(generation: Int) async {
@@ -301,14 +310,23 @@ public actor ConnectionSupervisor: LinkControlling {
         let store = store
         let box = SessionBox()
         let session = LinkSession(config: config) { command, params, timeout in
-            let result = CommandRegistry.run(
+            let timed = CommandRegistry.runTimed(
                 command: command,
                 params: params,
                 timeoutMS: timeout,
                 chatSession: box.session
             )
+            let result = timed.result
             if result.error != killSwitchError { counter.increment() }
-            logCommand(command, ok: result.ok, logger: logger, activity: activity, secrets: store.secretValues())
+            logCommand(
+                command,
+                ok: result.ok,
+                logger: logger,
+                activity: activity,
+                secrets: store.secretValues(),
+                execMS: timed.telemetry.execMS,
+                gapMS: timed.telemetry.sincePrevMS
+            )
             return result.jsonObject()
         }
         box.session = session

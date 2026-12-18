@@ -139,7 +139,7 @@ public func cliUsage() -> String {
 
     --version              Print the version and exit.
     --health               Print device.health JSON and exit.
-    --status               Print redacted credential presence, launch agent, and permissions.
+    --status               Print redacted credential presence, launch agent, telemetry, and permissions.
     --check-permissions    Print Screen Recording, Accessibility, and Automation. Exit 0.
     --import-auth <path>   Read a muse-auth state JSON file at this path and store it in the Keychain.
     --install-launch-agent Install a login item for this app bundle. --dry-run prints the plan only.

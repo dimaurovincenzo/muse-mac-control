@@ -61,6 +61,7 @@ public func deviceHealth(version: String = museMacControlVersion) -> [String: JS
     if model != "mac" {
         health["model"] = .string(model)
     }
+    health["telemetry"] = .object(CommandTelemetry.shared.summaryJSON())
     return health
 }
 
