@@ -107,6 +107,13 @@ cat > "$STAGE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+# Strip debug symbols (which embed local source paths) before signing,
+# so release bundles never leak /Users/... paths. Must run before codesign.
+if [[ "$BUILD_CONFIG" == "release" ]]; then
+  strip -S "$STAGE/Contents/MacOS/MuseMacControl"
+  echo "stripped: debug symbols"
+fi
+
 if [[ "$ADHOC" -eq 1 ]]; then
   echo "signing: ad-hoc"
   codesign --force --deep --sign - --timestamp=none "$STAGE"
