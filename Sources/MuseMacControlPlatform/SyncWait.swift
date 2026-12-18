@@ -12,11 +12,30 @@ public enum MainThread {
         if Thread.isMainThread {
             return try MainActor.assumeIsolated(body)
         }
-        // Hop through the MainActor executor. `DispatchQueue.main.sync` plus
-        // `assumeIsolated` traps when the main queue is not the main pthread.
-        return try SyncWait.value(timeout: 30) {
-            try await MainActor.run(body: body)
+        // Complete on the main queue, not with a cooperative-pool Task.
+        // Sync tests and invokes can occupy every pool thread; a Task hop
+        // would then wait until the 30s timeout.
+        let box = OSAllocatedUnfairLock<Stored<T>?>(initialState: nil)
+        let semaphore = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async {
+            let stored: Stored<T>
+            do {
+                stored = .success(try invokeOnMainQueue(body))
+            } catch let error as PlatformError {
+                stored = .platform(error)
+            } catch {
+                stored = .message(error.localizedDescription)
+            }
+            box.withLock { $0 = stored }
+            semaphore.signal()
         }
+        if semaphore.wait(timeout: .now() + 30) == .timedOut {
+            throw PlatformError.timedOut
+        }
+        guard let stored = box.withLock({ $0 }) else {
+            throw PlatformError.timedOut
+        }
+        return try stored.unwrapped()
     }
 }
 
@@ -61,6 +80,16 @@ public enum SyncWait {
             throw PlatformError.timedOut
         }
         return try stored.unwrapped()
+    }
+}
+
+private func invokeOnMainQueue<T: Sendable>(_ body: @MainActor () throws -> T) throws -> T {
+    if Thread.isMainThread {
+        return try MainActor.assumeIsolated(body)
+    }
+    // `dispatchMain()` can drain the main queue on a worker pthread.
+    return try withoutActuallyEscaping(body) { escaping in
+        try unsafeBitCast(escaping, to: (() throws -> T).self)()
     }
 }
 

@@ -236,6 +236,24 @@ struct CommandTests {
         #expect(outcome.2.ok, "\(outcome.2.error ?? "")")
     }
 
+    @Test func parallelMainThreadCommandsDoNotStarveTheCooperativePool() async {
+        let count = max(ProcessInfo.processInfo.activeProcessorCount, 4)
+        await withTaskGroup(of: String?.self) { group in
+            for _ in 0..<count {
+                group.addTask {
+                    let apps = CommandRegistry.run(command: "app.list", params: [:], timeoutMS: 10_000)
+                    if !apps.ok { return apps.error ?? "app.list failed" }
+                    let windows = CommandRegistry.run(command: "window.list", params: [:], timeoutMS: 10_000)
+                    if !windows.ok { return windows.error ?? "window.list failed" }
+                    return nil
+                }
+            }
+            for await error in group {
+                #expect(error == nil, "\(error ?? "")")
+            }
+        }
+    }
+
     @Test func liveListsAndScreenCapturePermission() {
         let windows = CommandRegistry.run(command: "window.list", params: [:], timeoutMS: 10_000)
         #expect(windows.ok)

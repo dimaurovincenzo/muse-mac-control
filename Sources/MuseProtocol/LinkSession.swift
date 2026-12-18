@@ -486,9 +486,11 @@ public actor LinkSession {
         streamID: Int64
     ) async {
         await slots.acquire()
-        let result = await Task.detached(priority: .userInitiated) {
-            handler(command, params, timeout)
-        }.value
+        let result = await withCheckedContinuation { (continuation: CheckedContinuation<[String: JSONValue], Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: handler(command, params, timeout))
+            }
+        }
         slots.release()
         var message = result
         message["method"] = .string("link.result")
