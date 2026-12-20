@@ -49,4 +49,4 @@ public enum MuseLimits {
     public static let defaultNoiseHost = "hatch.metaaivm.com"
 }
 
-public let museProtocolVersion = "0.2.0"
+public let museProtocolVersion = "0.3.0"

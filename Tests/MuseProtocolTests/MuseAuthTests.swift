@@ -40,7 +40,7 @@ struct MuseAuthTests {
                 ],
             ]),
         ])
-        let client = MuseAuthClient(transport: transport, userAgent: "MuseMacControl/0.2.0 (test)")
+        let client = MuseAuthClient(transport: transport, userAgent: "MuseMacControl/0.3.0 (test)")
         let flow = try await client.start(phoneDeviceID: "phone-device-1", idForAYMH: nil, waterfallID: "flow-1")
         #expect(flow.tempToken == "temp-token-0001")
         #expect(flow.idForAYMH == "aymh-1")
@@ -96,7 +96,7 @@ struct MuseAuthTests {
         #expect(calls[0].headers["Accept"] == "application/json")
         #expect(calls[0].headers["X-API-Version"] == "1.0.0")
         #expect(calls[0].headers["Content-Type"] == "application/json; charset=utf-8")
-        #expect(calls[0].headers["User-Agent"] == "MuseMacControl/0.2.0 (test)")
+        #expect(calls[0].headers["User-Agent"] == "MuseMacControl/0.3.0 (test)")
         #expect(calls[0].timeout == 30)
         #expect(calls[1].headers["Authorization"] == "Bearer temp-token-0001")
         #expect(calls[1].url.path == "/hatch/auth/login_options")
@@ -133,7 +133,7 @@ struct MuseAuthTests {
             jsonResponse(["auth_state": "otp-state-2"]),
             jsonResponse(["auth_state": "otp-state-3"]),
         ])
-        let client = MuseAuthClient(transport: transport, userAgent: "MuseMacControl/0.2.0 (test)")
+        let client = MuseAuthClient(transport: transport, userAgent: "MuseMacControl/0.3.0 (test)")
         let flow = try await client.start(phoneDeviceID: "phone-1", waterfallID: "flow-2")
         _ = try await client.sendOTP(flow: flow, contactPoint: "demo@example.com", region: "  ", previousAuthState: nil)
         _ = try await client.sendOTP(flow: flow, contactPoint: "demo@example.com", region: nil, previousAuthState: "otp-state-2")
