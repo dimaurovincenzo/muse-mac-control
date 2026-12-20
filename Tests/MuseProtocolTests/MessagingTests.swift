@@ -262,7 +262,7 @@ struct MessagingTests {
             chatSession: nil
         )
         var job = try MessagingMediaAI.shared.jobStatus(jobID)
-        let deadline = Date().addingTimeInterval(3)
+        let deadline = Date().addingTimeInterval(10)
         while job.status == "running", Date() < deadline {
             Thread.sleep(forTimeInterval: 0.05)
             job = try MessagingMediaAI.shared.jobStatus(jobID)

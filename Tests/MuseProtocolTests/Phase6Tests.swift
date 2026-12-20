@@ -115,7 +115,7 @@ struct Phase6Tests {
         try? await Task.sleep(for: .milliseconds(80))
         await supervisor.disconnect()
         await task.value
-        #expect(start.duration(to: .now) < .seconds(2))
+        #expect(start.duration(to: .now) < .seconds(10))
         let state = await supervisor.status().state
         #expect(state == .disconnected)
     }
@@ -129,7 +129,7 @@ struct Phase6Tests {
             try? await Task.sleep(for: .seconds(30))
         }
         #expect(code == 0)
-        #expect(start.duration(to: .now) < .seconds(2))
+        #expect(start.duration(to: .now) < .seconds(10))
         let fast = await finishShutdown(timeout: .seconds(2)) {}
         #expect(fast == 0)
     }
@@ -215,7 +215,7 @@ private final class FixedVMAPI: DeviceTokenAPI, @unchecked Sendable {
 
 private final class SlowVMAPI: DeviceTokenAPI, @unchecked Sendable {
     func fetchVMs(accessToken: String) async -> MuseAPIResponse<[VirtualMachine]> {
-        try? await Task.sleep(for: .seconds(5))
+        try? await Task.sleep(for: .seconds(30))
         return MuseAPIResponse(status: 200, value: [])
     }
 

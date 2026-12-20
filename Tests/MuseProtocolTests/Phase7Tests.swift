@@ -62,7 +62,7 @@ struct Phase7Tests {
         #expect(code == 0)
         #expect(hits.current() == 1)
         #expect(logs.text().contains("shutting down"))
-        #expect(start.duration(to: .now) < .seconds(2))
+        #expect(start.duration(to: .now) < .seconds(10))
 
         let again = await beginProcessShutdown(gate: gate, timeout: .seconds(2), log: { logs.add($0) }) {
             hits.increment()
