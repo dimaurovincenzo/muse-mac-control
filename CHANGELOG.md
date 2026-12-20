@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
 ### Added
 
+- Guided WhatsApp and Telegram account setup wizards in the Control Panel.
+- Per-account Muse routing: main chat, a dedicated sub-chat per account, or a sub-chat per contact.
 - Native GitHub Releases OTA updater with SHA-256 verification, menu and Control Panel controls, and English / Italian copy.
 
 ## [0.3.0] - 2026-12-20

@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-black?logo=apple" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
   <img src="https://img.shields.io/badge/License-MIT-green" alt="License: MIT">
-  <a href="https://github.com/dimaurovincenzo/muse-mac-control/releases"><img src="https://img.shields.io/badge/Release-v0.3.0-blue" alt="Release v0.3.0"></a>
+  <a href="https://github.com/dimaurovincenzo/muse-mac-control/releases"><img src="https://img.shields.io/badge/Release-v0.4.0-blue" alt="Release v0.4.0"></a>
   <img src="https://img.shields.io/badge/Languages-EN%20%2F%20IT-informational" alt="Languages: EN / IT">
 </p>
 
@@ -57,7 +57,7 @@ Requirements: macOS 14 or newer on Apple Silicon for the published zip. The Swif
 
 ### Option A — GitHub Release (ad-hoc signed)
 
-1. Download `MuseMacControl-v0.3.0-macos-arm64.zip` from [GitHub Releases](https://github.com/dimaurovincenzo/muse-mac-control/releases).
+1. Download `MuseMacControl-v0.4.0-macos-arm64.zip` from [GitHub Releases](https://github.com/dimaurovincenzo/muse-mac-control/releases).
 2. Unzip and move `MuseMacControl.app` to `/Applications`.
 3. Clear the Gatekeeper quarantine flag:
 
@@ -183,7 +183,7 @@ One command per invocation. An unknown flag, a second command, or `--dry-run` wi
 | Flag | Effect |
 | --- | --- |
 | *(none)* | Menu-bar app. Connects when credentials exist and the kill switch is off. |
-| `--version` | Print `0.3.0`. |
+| `--version` | Print `0.4.0`. |
 | `--health` | Print `device.health` JSON. |
 | `--status` | Redacted credential fields (`present` / `absent`, or `credentials: absent`), whether the launch-agent plist exists, telemetry, and the three permission states. |
 | `--check-permissions` | Print `screen_recording`, `accessibility`, and `automation`. |
