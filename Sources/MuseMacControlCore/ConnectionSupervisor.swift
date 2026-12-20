@@ -184,8 +184,10 @@ public actor ConnectionSupervisor: LinkControlling {
             connectTask = nil
             await stopSession()
             if closeSessions { closeAllTerminalSessions() }
+            MessagingSupervisor.shared.stopAll()
             publish(.killSwitchActive)
         } else {
+            MessagingSupervisor.shared.startIfEnabled()
             publish(.disconnected)
         }
     }

@@ -85,6 +85,7 @@ enum MuseMacControlMain {
         installProcessShutdown(gate: ShutdownGate()) {
             await runtime.shutdown()
         }
+        MessagingSupervisor.shared.startIfEnabled()
         Task {
             await runtime.monitor.start()
             await runtime.supervisor.connect()
@@ -146,6 +147,7 @@ final class AppRuntime: @unchecked Sendable {
         await monitor.stop()
         await supervisor.disconnect()
         closeAllTerminalSessions()
+        MessagingSupervisor.shared.stopAll()
     }
 }
 
@@ -168,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installProcessShutdown(gate: shutdownGate) {
             await runtime.shutdown()
         }
+        MessagingSupervisor.shared.startIfEnabled()
         Task {
             await runtime.monitor.start()
             await runtime.supervisor.connect()

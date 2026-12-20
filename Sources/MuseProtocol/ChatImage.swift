@@ -81,6 +81,32 @@ public func encodeSendImageBody(
     return try JSONValue.object(body).jsonData()
 }
 
+/// JSON body for a text-only `POST /chat/stream` turn.
+public func encodeSendChatBody(
+    message: String,
+    deviceID: String,
+    sessionID: String? = nil,
+    outputModality: String = "text"
+) throws -> Data {
+    let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { throw ChatImageError.empty }
+    var body: [String: JSONValue] = [
+        "message": .string(text),
+        "output_modality": .string(outputModality),
+        "device_id": .string(deviceID),
+        "items": .array([
+            .object([
+                "type": .string("text"),
+                "text": .string(text),
+            ]),
+        ]),
+    ]
+    if let sessionID, !sessionID.isEmpty {
+        body["session_id"] = .string(sessionID)
+    }
+    return try JSONValue.object(body).jsonData()
+}
+
 public func chatRequestHeaders() -> [Header] {
     [
         Header(key: "Content-Type", value: "application/json"),

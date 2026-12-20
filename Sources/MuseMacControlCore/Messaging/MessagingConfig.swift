@@ -1,0 +1,272 @@
+import Foundation
+
+public enum MessagingPlatform: String, Codable, Sendable, Equatable {
+    case whatsapp
+    case telegram
+}
+
+public struct MessagingAccount: Codable, Sendable, Equatable {
+    public var id: String
+    public var platform: MessagingPlatform
+    public var label: String
+    public var enabled: Bool
+    public var sessionName: String?
+
+    public init(
+        id: String,
+        platform: MessagingPlatform,
+        label: String = "",
+        enabled: Bool = true,
+        sessionName: String? = nil
+    ) {
+        self.id = id
+        self.platform = platform
+        self.label = label
+        self.enabled = enabled
+        self.sessionName = sessionName
+    }
+}
+
+public struct MessagingConfig: Codable, Sendable, Equatable {
+    public var accounts: [MessagingAccount]
+
+    public init(accounts: [MessagingAccount] = []) {
+        self.accounts = accounts
+    }
+}
+
+public struct MessagingAutonomyWindow: Codable, Sendable, Equatable {
+    public var account: String
+    public var minutes: Int
+    public var openedAt: String
+    public var until: String
+
+    public init(account: String, minutes: Int, openedAt: String, until: String) {
+        self.account = account
+        self.minutes = minutes
+        self.openedAt = openedAt
+        self.until = until
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case account, minutes, until
+        case openedAt = "opened_at"
+    }
+}
+
+public enum MessagingSettings {
+    public static let enabledKey = "messagingEnabled"
+    public static let baseDirKey = "messagingBaseDir"
+    public static let disabledError = "messaging_disabled: enable Messaging in MuseMacControl settings"
+
+    nonisolated(unsafe) public static var defaults: UserDefaults = .standard
+    nonisolated(unsafe) public static var baseDirOverride: URL?
+    nonisolated(unsafe) public static var credentialBackend: any CredentialBackend = KeychainCredentialBackend()
+
+    public static var messagingEnabled: Bool {
+        get { defaults.bool(forKey: enabledKey) }
+        set { defaults.set(newValue, forKey: enabledKey) }
+    }
+
+    public static func defaultBaseDir() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/MuseMacControl/messaging", isDirectory: true)
+    }
+
+    public static func baseDir() -> URL {
+        if let override = baseDirOverride { return override }
+        if let stored = defaults.string(forKey: baseDirKey), !stored.isEmpty {
+            return URL(fileURLWithPath: stored, isDirectory: true)
+        }
+        return defaultBaseDir()
+    }
+
+    public static func resetForTests(
+        defaults: UserDefaults,
+        baseDir: URL,
+        credentials: any CredentialBackend = InMemoryCredentialBackend()
+    ) {
+        self.defaults = defaults
+        self.baseDirOverride = baseDir
+        self.credentialBackend = credentials
+        messagingEnabled = false
+    }
+
+    public static func resetRuntimeOverrides() {}
+}
+
+public enum MessagingConfigError: Error, Equatable, CustomStringConvertible {
+    case invalidAccountID(String)
+    case unknownAccount(String)
+    case io(String)
+
+    public var description: String {
+        switch self {
+        case .invalidAccountID(let id):
+            return "invalid account id: \(id)"
+        case .unknownAccount(let id):
+            return "unknown account: \(id)"
+        case .io(let message):
+            return message
+        }
+    }
+}
+
+public enum MessagingStoreFiles {
+    public static func accountsURL(baseDir: URL = MessagingSettings.baseDir()) -> URL {
+        baseDir.appendingPathComponent("accounts.json")
+    }
+
+    public static func autonomyURL(baseDir: URL = MessagingSettings.baseDir()) -> URL {
+        baseDir.appendingPathComponent("autonomy.json")
+    }
+
+    public static func accountDir(id: String, baseDir: URL = MessagingSettings.baseDir()) throws -> URL {
+        try validateAccountID(id)
+        return baseDir.appendingPathComponent(id, isDirectory: true)
+    }
+
+    public static func validateAccountID(_ id: String) throws {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+        guard !id.isEmpty, id.count <= 64, id.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+              !id.hasPrefix("."), !id.contains("..") else {
+            throw MessagingConfigError.invalidAccountID(id)
+        }
+    }
+
+    public static func ensureBaseDir(_ baseDir: URL = MessagingSettings.baseDir()) throws {
+        try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true, attributes: [
+            .posixPermissions: 0o700,
+        ])
+    }
+
+    public static func loadConfig(baseDir: URL = MessagingSettings.baseDir()) -> MessagingConfig {
+        let url = accountsURL(baseDir: baseDir)
+        guard let data = try? Data(contentsOf: url) else { return MessagingConfig() }
+        return (try? JSONDecoder().decode(MessagingConfig.self, from: data)) ?? MessagingConfig()
+    }
+
+    public static func saveConfig(_ config: MessagingConfig, baseDir: URL = MessagingSettings.baseDir()) throws {
+        try ensureBaseDir(baseDir)
+        for account in config.accounts {
+            try validateAccountID(account.id)
+        }
+        let data = try JSONEncoder.pretty.encode(config)
+        try writePrivate(data, to: accountsURL(baseDir: baseDir))
+    }
+
+    public static func account(id: String, baseDir: URL = MessagingSettings.baseDir()) throws -> MessagingAccount {
+        guard let found = loadConfig(baseDir: baseDir).accounts.first(where: { $0.id == id }) else {
+            throw MessagingConfigError.unknownAccount(id)
+        }
+        return found
+    }
+
+    public static func enabledAccounts(baseDir: URL = MessagingSettings.baseDir()) -> [MessagingAccount] {
+        loadConfig(baseDir: baseDir).accounts.filter(\.enabled)
+    }
+
+    public static func loadAutonomy(baseDir: URL = MessagingSettings.baseDir()) -> MessagingAutonomyWindow? {
+        let url = autonomyURL(baseDir: baseDir)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(MessagingAutonomyWindow.self, from: data)
+    }
+
+    public static func saveAutonomy(_ window: MessagingAutonomyWindow, baseDir: URL = MessagingSettings.baseDir()) throws {
+        try ensureBaseDir(baseDir)
+        let data = try JSONEncoder.pretty.encode(window)
+        try writePrivate(data, to: autonomyURL(baseDir: baseDir))
+    }
+
+    public static func clearAutonomy(baseDir: URL = MessagingSettings.baseDir()) {
+        try? FileManager.default.removeItem(at: autonomyURL(baseDir: baseDir))
+    }
+
+    public static func autonomyActive(
+        account: String? = nil,
+        now: Date = Date(),
+        baseDir: URL = MessagingSettings.baseDir()
+    ) -> MessagingAutonomyWindow? {
+        guard let window = loadAutonomy(baseDir: baseDir) else { return nil }
+        guard let until = parseISO8601(window.until) else { return nil }
+        guard now < until else { return nil }
+        if let account, window.account != account { return nil }
+        return window
+    }
+
+    public static func telegramAPIIDKey(_ accountID: String) -> String {
+        "messaging.telegram.\(accountID).api_id"
+    }
+
+    public static func telegramAPIHashKey(_ accountID: String) -> String {
+        "messaging.telegram.\(accountID).api_hash"
+    }
+
+    public static func telegramCredentials(accountID: String) -> (id: String, hash: String)? {
+        let backend = MessagingSettings.credentialBackend
+        guard let id = try? backend.get(telegramAPIIDKey(accountID)), !id.isEmpty,
+              let hash = try? backend.get(telegramAPIHashKey(accountID)), !hash.isEmpty else {
+            return nil
+        }
+        return (id, hash)
+    }
+
+    public static func saveTelegramCredentials(accountID: String, apiID: String, apiHash: String) throws {
+        try validateAccountID(accountID)
+        try MessagingSettings.credentialBackend.set(telegramAPIIDKey(accountID), value: apiID)
+        try MessagingSettings.credentialBackend.set(telegramAPIHashKey(accountID), value: apiHash)
+    }
+
+    public static func deleteTelegramCredentials(accountID: String) {
+        let backend = MessagingSettings.credentialBackend
+        try? backend.delete(telegramAPIIDKey(accountID))
+        try? backend.delete(telegramAPIHashKey(accountID))
+    }
+
+    private static func writePrivate(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+}
+
+extension JSONEncoder {
+    static var pretty: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return encoder
+    }
+}
+
+func parseISO8601(_ text: String) -> Date? {
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let date = fractional.date(from: text) { return date }
+    return ISO8601DateFormatter().date(from: text)
+}
+
+public enum MessagingAutonomy {
+    public static func open(account: String, minutes: Int, now: Date = Date(), baseDir: URL = MessagingSettings.baseDir()) throws -> MessagingAutonomyWindow {
+        try MessagingStoreFiles.validateAccountID(account)
+        _ = try MessagingStoreFiles.account(id: account, baseDir: baseDir)
+        guard (1...480).contains(minutes) else {
+            throw MessagingConfigError.io("minutes must be between 1 and 480")
+        }
+        let opened = ISO8601DateFormatter().string(from: now)
+        let until = ISO8601DateFormatter().string(from: now.addingTimeInterval(TimeInterval(minutes * 60)))
+        let window = MessagingAutonomyWindow(account: account, minutes: minutes, openedAt: opened, until: until)
+        try MessagingStoreFiles.saveAutonomy(window, baseDir: baseDir)
+        return window
+    }
+
+    public static func status(now: Date = Date(), baseDir: URL = MessagingSettings.baseDir()) -> (active: Bool, window: MessagingAutonomyWindow?) {
+        guard let window = MessagingStoreFiles.loadAutonomy(baseDir: baseDir) else {
+            return (false, nil)
+        }
+        let active = MessagingStoreFiles.autonomyActive(now: now, baseDir: baseDir) != nil
+        return (active, window)
+    }
+
+    public static func close(baseDir: URL = MessagingSettings.baseDir()) {
+        MessagingStoreFiles.clearAutonomy(baseDir: baseDir)
+    }
+}

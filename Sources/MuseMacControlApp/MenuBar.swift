@@ -86,6 +86,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(disabled("\(loc.string(.uptime)): \(uptimeText(status))"))
         menu.addItem(disabled("\(loc.string(.commands)): \(status.commandsExecuted)"))
         menu.addItem(disabled("\(loc.string(.ptySessions)): \(status.activePTYSessions)"))
+        if MessagingSettings.messagingEnabled {
+            let count = MessagingStoreFiles.enabledAccounts().count
+            menu.addItem(disabled(loc.format(.messagingActiveAccounts, count)))
+        }
         menu.addItem(.separator())
 
         let kill = item(loc.string(.killSwitch), action: #selector(toggleKillSwitch))

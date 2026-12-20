@@ -53,3 +53,6 @@ tmp/
 # Python (interop tests may be run from a checkout)
 __pycache__/
 *.pyc
+
+# Native WhatsApp helper build artifact
+NativeHelpers/muse-wa-bridge/muse-wa-bridge

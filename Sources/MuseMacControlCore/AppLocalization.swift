@@ -142,6 +142,48 @@ public enum LocalizationKey: String, Sendable, Equatable, CaseIterable {
     case quit
     case ok
     case credentials
+    case messaging
+    case overview
+    case enableMessaging
+    case messagingDisabledHint
+    case messagingKillSwitchNotice
+    case runtimeHealth
+    case installDependenciesHint
+    case whatsappRuntime
+    case telegramRuntime
+    case mediaEngine
+    case installed
+    case notInstalled
+    case messagingAccounts
+    case addWhatsAppAccount
+    case addTelegramAccount
+    case messagingStart
+    case messagingStop
+    case messagingPair
+    case messagingRemove
+    case workerRunning
+    case workerStarting
+    case workerPairing
+    case workerStopped
+    case workerError
+    case accountID
+    case accountLabel
+    case phoneNumber
+    case phoneOptional
+    case telegramAPIID
+    case telegramAPIHash
+    case pairingCode
+    case scanWhatsAppQR
+    case telegramSendCode
+    case telegramEnterOTP
+    case telegramPassword
+    case telegramLoginComplete
+    case noMessagingAccounts
+    case messagingActiveAccounts
+    case cancel
+    case whatsapp
+    case telegram
+    case dependenciesMissing
 }
 
 public final class AppLocalization: @unchecked Sendable {
@@ -355,6 +397,48 @@ public final class AppLocalization: @unchecked Sendable {
         .quit: "Quit MuseMacControl",
         .ok: "OK",
         .credentials: "Credentials",
+        .messaging: "Messaging",
+        .overview: "Overview",
+        .enableMessaging: "Enable Messaging",
+        .messagingDisabledHint: "Messaging is off. No WhatsApp or Telegram listeners run until you turn it on.",
+        .messagingKillSwitchNotice: "Kill Switch is on. Messaging listeners stay stopped until you resume.",
+        .runtimeHealth: "Native engines",
+        .installDependenciesHint: "WhatsApp uses the bundled muse-wa-bridge helper. Telegram runs in-process with TDLib. Media uses PDFKit and AVFoundation.",
+        .whatsappRuntime: "WhatsApp bridge",
+        .telegramRuntime: "Telegram TDLib",
+        .mediaEngine: "Media AI",
+        .installed: "Installed",
+        .notInstalled: "Not installed",
+        .messagingAccounts: "Accounts",
+        .addWhatsAppAccount: "Add WhatsApp",
+        .addTelegramAccount: "Add Telegram",
+        .messagingStart: "Start",
+        .messagingStop: "Stop",
+        .messagingPair: "Pair / Re-authenticate",
+        .messagingRemove: "Remove",
+        .workerRunning: "Running",
+        .workerStarting: "Starting",
+        .workerPairing: "Pairing",
+        .workerStopped: "Stopped",
+        .workerError: "Error",
+        .accountID: "Account ID",
+        .accountLabel: "Display label",
+        .phoneNumber: "Phone number",
+        .phoneOptional: "Phone number (optional, 8-character pairing code)",
+        .telegramAPIID: "API ID",
+        .telegramAPIHash: "API Hash",
+        .pairingCode: "Pairing code",
+        .scanWhatsAppQR: "Scan this QR code in WhatsApp → Linked devices.",
+        .telegramSendCode: "Send Code",
+        .telegramEnterOTP: "Enter the Telegram code",
+        .telegramPassword: "Two-factor password",
+        .telegramLoginComplete: "Telegram login complete.",
+        .noMessagingAccounts: "No messaging accounts yet.",
+        .messagingActiveAccounts: "Messaging: %d account(s)",
+        .cancel: "Cancel",
+        .whatsapp: "WhatsApp",
+        .telegram: "Telegram",
+        .dependenciesMissing: "A native messaging engine is not ready.",
     ]
 
     private static let italian: [LocalizationKey: String] = [
@@ -481,6 +565,48 @@ public final class AppLocalization: @unchecked Sendable {
         .quit: "Esci da MuseMacControl",
         .ok: "OK",
         .credentials: "Credenziali",
+        .messaging: "Messaggi",
+        .overview: "Panoramica",
+        .enableMessaging: "Abilita messaggi",
+        .messagingDisabledHint: "I messaggi sono disattivati. Nessun listener WhatsApp o Telegram parte finché non li attivi.",
+        .messagingKillSwitchNotice: "Il blocco di emergenza è attivo. I listener dei messaggi restano fermi finché non riprendi.",
+        .runtimeHealth: "Motori nativi",
+        .installDependenciesHint: "WhatsApp usa l'helper muse-wa-bridge incluso nell'app. Telegram gira in-process con TDLib. I media usano PDFKit e AVFoundation.",
+        .whatsappRuntime: "Bridge WhatsApp",
+        .telegramRuntime: "Telegram TDLib",
+        .mediaEngine: "Media AI",
+        .installed: "Installato",
+        .notInstalled: "Non installato",
+        .messagingAccounts: "Account",
+        .addWhatsAppAccount: "Aggiungi WhatsApp",
+        .addTelegramAccount: "Aggiungi Telegram",
+        .messagingStart: "Avvia",
+        .messagingStop: "Ferma",
+        .messagingPair: "Associa / Riautentica",
+        .messagingRemove: "Rimuovi",
+        .workerRunning: "In esecuzione",
+        .workerStarting: "Avvio",
+        .workerPairing: "Associazione",
+        .workerStopped: "Fermo",
+        .workerError: "Errore",
+        .accountID: "ID account",
+        .accountLabel: "Etichetta",
+        .phoneNumber: "Numero di telefono",
+        .phoneOptional: "Numero di telefono (facoltativo, codice di 8 caratteri)",
+        .telegramAPIID: "API ID",
+        .telegramAPIHash: "API Hash",
+        .pairingCode: "Codice di associazione",
+        .scanWhatsAppQR: "Scansiona questo codice QR in WhatsApp → Dispositivi collegati.",
+        .telegramSendCode: "Invia codice",
+        .telegramEnterOTP: "Inserisci il codice Telegram",
+        .telegramPassword: "Password a due fattori",
+        .telegramLoginComplete: "Accesso Telegram completato.",
+        .noMessagingAccounts: "Nessun account di messaggistica.",
+        .messagingActiveAccounts: "Messaggi: %d account",
+        .cancel: "Annulla",
+        .whatsapp: "WhatsApp",
+        .telegram: "Telegram",
+        .dependenciesMissing: "Un motore di messaggistica nativo non è pronto.",
     ]
 }
 

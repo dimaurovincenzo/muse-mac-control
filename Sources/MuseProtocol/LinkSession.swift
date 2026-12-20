@@ -237,6 +237,22 @@ public actor LinkSession {
         return try await postChat(body)
     }
 
+    /// Posts a text turn on the existing Noise session as `POST /chat/stream`.
+    public func sendChat(
+        message: String,
+        sessionID: String? = nil,
+        outputModality: String = "text"
+    ) async throws -> ChatSendResult {
+        guard sessionOpen, registeredAt != nil else { throw LinkError.notConnected }
+        let body = try encodeSendChatBody(
+            message: message,
+            deviceID: config.device.nodeID,
+            sessionID: sessionID,
+            outputModality: outputModality
+        )
+        return try await postChat(body)
+    }
+
     /// Connect, serve invokes, and reconnect with backoff until stop, unpair, or cancellation.
     public func run() async -> LinkOutcome {
         defer {

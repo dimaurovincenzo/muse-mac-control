@@ -87,7 +87,7 @@ struct Phase11Tests {
     @Test func commandsV2SchemasUsePrimitiveTypes() {
         let allowed: Set<String> = ["string", "integer", "number", "boolean", "array", "object"]
         let specs = CommandRegistry.specs()
-        #expect(specs.count == 23)
+        #expect(specs.count == 37)
         #expect(specs["device.guide"] != nil)
         for (name, specValue) in specs {
             guard let spec = specValue.object else {
@@ -138,6 +138,6 @@ struct Phase11Tests {
         #expect(bytes > 0)
         #expect(bytes <= 4096)
         #expect(DeviceGuide.markdown.utf8.count == bytes)
-        #expect(CommandRegistry.capabilityCount == 23)
+        #expect(CommandRegistry.capabilityCount == 37)
     }
 }

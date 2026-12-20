@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] / v0.3.0-dev
+
+### Added
+
+- Optional multi-account WhatsApp and Telegram Messaging module, off by default. Control Panel tab with enable toggle, native engine status, per-account start/stop/pair/remove, WhatsApp QR or pairing-code sheet, and Telegram OTP / 2FA login.
+- `msg.*` capabilities for accounts, chats, messages, search, send, media, and a short autonomy window. Telegram API credentials stay in the Keychain.
+- WhatsApp linked-device runtime is a native `muse-wa-bridge` helper (whatsmeow, CGO-free SQLite) bundled in `Contents/Helpers`.
+- Telegram runs in-process with TDLib. Media AI uses PDFKit and AVFoundation. The app bundle no longer ships Python, Node, or a dependency installer.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

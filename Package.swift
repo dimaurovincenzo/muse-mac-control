@@ -38,6 +38,9 @@ let package = Package(
         .library(name: "MuseMacControlCore", targets: ["MuseMacControlCore"]),
         .executable(name: "MuseMacControl", targets: ["MuseMacControlApp"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/Swiftgram/TDLibKit", exact: "1.5.2-tdlib-1.8.71-96f502d3"),
+    ],
     targets: [
         .target(name: "MuseProtocol"),
         .target(
@@ -46,7 +49,16 @@ let package = Package(
         ),
         .target(
             name: "MuseMacControlCore",
-            dependencies: ["MuseProtocol", "MuseMacControlPlatform"]
+            dependencies: [
+                "MuseProtocol",
+                "MuseMacControlPlatform",
+                .product(name: "TDLibKit", package: "TDLibKit"),
+            ],
+            linkerSettings: [
+                .linkedLibrary("sqlite3"),
+                .linkedLibrary("c++"),
+                .linkedLibrary("z"),
+            ]
         ),
         .executableTarget(
             name: "MuseMacControlApp",
@@ -55,7 +67,8 @@ let package = Package(
         .testTarget(
             name: "MuseProtocolTests",
             dependencies: ["MuseProtocol", "MuseMacControlCore", "MuseMacControlPlatform"],
-            swiftSettings: testingMacrosSettings
+            swiftSettings: testingMacrosSettings,
+            linkerSettings: [.linkedLibrary("sqlite3")]
         ),
         .testTarget(
             name: "MuseMacControlPlatformTests",

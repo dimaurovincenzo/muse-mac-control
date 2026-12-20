@@ -68,6 +68,9 @@ public enum CommandRegistry {
         for (name, spec) in platformCommandSpecs() {
             commands[name] = spec
         }
+        for (name, spec) in messagingCommandSpecs() {
+            commands[name] = spec
+        }
         return commands
     }
 
@@ -115,6 +118,9 @@ public enum CommandRegistry {
             timeoutMS: timeoutMS,
             chatSession: chatSession
         ) {
+            return result
+        }
+        if let result = runMessagingCommand(command: command, params: params, chatSession: chatSession) {
             return result
         }
         switch command {

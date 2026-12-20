@@ -61,6 +61,31 @@ cp "$BIN" "$STAGE/Contents/MacOS/MuseMacControl"
 chmod +x "$STAGE/Contents/MacOS/MuseMacControl"
 cp "$ICON" "$STAGE/Contents/Resources/AppIcon.icns"
 
+# Native WhatsApp helper: CGO-free Go binary, signed before the .app.
+GO_BIN="${GO_BIN:-/opt/homebrew/bin/go}"
+if [[ ! -x "$GO_BIN" ]]; then
+  GO_BIN="$(command -v go || true)"
+fi
+if [[ -z "$GO_BIN" ]]; then
+  echo "missing go toolchain" >&2
+  exit 1
+fi
+HOST_ARCH="$(uname -m)"
+case "$HOST_ARCH" in
+  arm64) GOARCH=arm64 ;;
+  x86_64) GOARCH=amd64 ;;
+  *)
+    echo "unsupported architecture: $HOST_ARCH" >&2
+    exit 1
+    ;;
+esac
+mkdir -p "$STAGE/Contents/Helpers"
+(
+  cd "$ROOT/NativeHelpers/muse-wa-bridge"
+  CGO_ENABLED=0 GOOS=darwin GOARCH="$GOARCH" "$GO_BIN" build -trimpath -ldflags="-s -w" -o "$STAGE/Contents/Helpers/muse-wa-bridge" .
+)
+chmod +x "$STAGE/Contents/Helpers/muse-wa-bridge"
+
 cat > "$STAGE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -114,8 +139,31 @@ if [[ "$BUILD_CONFIG" == "release" ]]; then
   echo "stripped: debug symbols"
 fi
 
+# Prebuilt TDLib embeds GitHub Actions source paths. Rewrite them in place
+# with a same-length prefix so the signed binary contains no /Users/ strings.
+/usr/bin/perl -e '
+  local $/;
+  my $path = $ARGV[0];
+  open my $fh, "+<", $path or die "open $path: $!";
+  binmode $fh;
+  my $data = <$fh>;
+  my $from = "/Users/runner/work";
+  my $to   = "/opt/tdlib/source/";
+  die "path rewrite length mismatch" unless length($from) == length($to);
+  $data =~ s/\Q$from\E/$to/g;
+  seek $fh, 0, 0 or die "seek: $!";
+  print $fh $data or die "write: $!";
+  truncate $fh, length($data) or die "truncate: $!";
+  close $fh or die "close: $!";
+' "$STAGE/Contents/MacOS/MuseMacControl"
+if strings "$STAGE/Contents/MacOS/MuseMacControl" | grep -q '/Users/'; then
+  echo "release binary still contains /Users/ paths" >&2
+  exit 1
+fi
+
 if [[ "$ADHOC" -eq 1 ]]; then
   echo "signing: ad-hoc"
+  codesign --force --sign - --timestamp=none "$STAGE/Contents/Helpers/muse-wa-bridge"
   codesign --force --deep --sign - --timestamp=none "$STAGE"
 else
   if [[ -n "${APP_SIGN_IDENTITY:-}" ]]; then
@@ -130,6 +178,7 @@ else
       echo "signing: Apple Development identity"
     fi
   fi
+  codesign --force --sign "$IDENTITY" --timestamp=none "$STAGE/Contents/Helpers/muse-wa-bridge"
   codesign --force --sign "$IDENTITY" --timestamp=none "$STAGE"
 fi
 codesign --verify --deep --strict "$STAGE"

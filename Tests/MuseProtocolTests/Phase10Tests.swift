@@ -30,7 +30,7 @@ struct Phase10Tests {
         #expect(steps[1].object?["payload"]?.object?["apps"] != nil)
         #expect(steps[2].object?["command"] == .string("window.list"))
         #expect(steps[2].object?["ok"] == .bool(true))
-        #expect(CommandRegistry.capabilityCount == 23)
+        #expect(CommandRegistry.capabilityCount == 37)
         #expect(CommandRegistry.specs()["action.batch"] != nil)
     }
 

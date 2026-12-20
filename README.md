@@ -21,7 +21,8 @@
 ## Highlights
 
 - **100% native Swift and macOS frameworks.** ScreenCaptureKit, `CGEvent`, `AXUIElement`, and a POSIX PTY. No Python or Node runtime.
-- **23 capabilities** advertised in `commands_v2`, including `action.batch` with `capture_after`, `screen.send_to_chat`, `device.guide`, and per-command timing telemetry.
+- **37 capabilities** advertised in `commands_v2`, including `action.batch` with `capture_after`, `screen.send_to_chat`, `device.guide`, optional `msg.*` messaging, and per-command timing telemetry.
+- **Optional Messaging module.** WhatsApp and Telegram stay off until you enable them in the Control Panel.
 - **Kill switch.** The menu item **Kill Switch**, the control-panel toggle, and **Pause** share one gate (`UserDefaults` key `killSwitchActive`). While it is on, every command returns `kill_switch_active: remote control is disabled`, the link disconnects, and open PTY sessions close.
 - **Native UI.** Four-step onboarding, a control panel, and a menu-bar agent, with live English / Italian localization.
 - **Local secrets stay local.** Device tokens live in the Keychain. Logs and `--status` print `present` or `absent` only.
@@ -82,7 +83,7 @@ swift test
 
 ## Capabilities
 
-Every command is registered in `CommandRegistry` and advertised in `commands_v2` on `link.register`. `CommandRegistry.capabilityCount` is **23**. Invalid parameters return `invalid_params: ...`. A missing display, window, or application returns `not_found: ...`. With the kill switch on, every invoke returns `kill_switch_active: remote control is disabled`.
+Every command is registered in `CommandRegistry` and advertised in `commands_v2` on `link.register`. `CommandRegistry.capabilityCount` is **37**. Invalid parameters return `invalid_params: ...`. A missing display, window, or application returns `not_found: ...`. With the kill switch on, every invoke returns `kill_switch_active: remote control is disabled`. Messaging commands (`msg.*`) stay registered and return `messaging_disabled` until Messaging is enabled in settings.
 
 ### Screen
 
@@ -133,6 +134,16 @@ Every command is registered in `CommandRegistry` and advertised in `commands_v2`
 | `device.guide` | This device's usage guide (Markdown): what it is, its controls and limits. |
 
 Screen Recording is required for captures and for window titles. Accessibility is required for mouse, keyboard, `ui.tree`, and `ui.action`. Commands never raise the system prompt; they return `permission_denied` when their own check fails.
+
+### Optional Messaging Module (WhatsApp & Telegram)
+
+Messaging is opt-in and disabled by default (`messagingEnabled == false`). Until you turn on **Enable Messaging** in the Control Panel, no WhatsApp or Telegram listener starts, and every `msg.*` command returns `messaging_disabled`.
+
+Each account is isolated under `~/Library/Application Support/MuseMacControl/messaging/<account-id>/`. WhatsApp uses a linked-device session; Telegram API ID and API Hash stay in the macOS Keychain, never in `accounts.json`. Pair WhatsApp with the in-app QR code or 8-character code, and sign in to Telegram with the step-by-step OTP / 2FA sheet.
+
+The signed app is self-contained: WhatsApp uses `Contents/Helpers/muse-wa-bridge`, Telegram runs in-process with TDLib, and Media AI uses PDFKit plus AVFoundation. `ffmpeg` on `PATH` is an optional fallback for exotic media formats and is never required.
+
+`msg.*` capabilities: `msg.accounts`, `msg.chats`, `msg.messages`, `msg.search`, `msg.resolve_contact`, `msg.send`, `msg.send_media`, `msg.send_voice`, `msg.edit`, `msg.delete`, `msg.get_media`, `msg.process_media`, `msg.media_job_status`, `msg.autonomy`. The kill switch stops every messaging listener.
 
 Protocol internals, payload budgets, and coordinate spaces are in [ARCHITECTURE.md](ARCHITECTURE.md).
 

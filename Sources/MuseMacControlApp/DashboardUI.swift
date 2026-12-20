@@ -385,10 +385,10 @@ final class DashboardWindowController: NSWindowController {
 
     init(model: DashboardModel) {
         self.model = model
-        let host = NSHostingController(rootView: DashboardView(model: model))
+        let host = NSHostingController(rootView: ControlPanelView(dashboard: model))
         let window = NSWindow(contentViewController: host)
         window.title = AppLocalization.shared.string(.appName)
-        window.setContentSize(NSSize(width: 860, height: 680))
+        window.setContentSize(NSSize(width: 920, height: 740))
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.isReleasedWhenClosed = false
         super.init(window: window)

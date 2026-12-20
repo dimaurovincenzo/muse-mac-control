@@ -66,7 +66,7 @@ struct Phase9Tests {
         #expect(parseCLI(["--send-image"]) == .failure(.usage))
         #expect(cliUsage().contains("--send-image <path> [--message <text>]"))
         #expect(CommandRegistry.specs()["screen.send_to_chat"] != nil)
-        #expect(CommandRegistry.capabilityCount == 23)
+        #expect(CommandRegistry.capabilityCount == 37)
         let disconnected = CommandRegistry.run(command: "screen.send_to_chat", params: [:], timeoutMS: nil)
         #expect(disconnected.error == "failed: Muse session is not connected")
     }
