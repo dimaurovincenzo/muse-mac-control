@@ -229,6 +229,21 @@ public enum LocalizationKey: String, Sendable, Equatable, CaseIterable {
     case removeAccountTitle
     case removeAccountMessage
     case phoneRequired
+    case museRoutingTitle
+    case museRoutingMainChat
+    case museRoutingMainChatHint
+    case museRoutingAccountSubchat
+    case museRoutingAccountSubchatHint
+    case museRoutingContactSubchat
+    case museRoutingContactSubchatHint
+    case museSubchatName
+    case museSubchatNameHint
+    case museForwardToMuse
+    case museForwardingOff
+    case museRoutingBadgeMain
+    case museRoutingBadgeAccount
+    case museRoutingBadgeContact
+    case museRoutingChange
 }
 
 public final class AppLocalization: @unchecked Sendable {
@@ -529,6 +544,21 @@ public final class AppLocalization: @unchecked Sendable {
         .removeAccountTitle: "Remove this account?",
         .removeAccountMessage: "%@ will be removed from this Mac. You can connect it again later.",
         .phoneRequired: "Enter the phone number for this WhatsApp account.",
+        .museRoutingTitle: "Where to route messages in Muse",
+        .museRoutingMainChat: "Main chat",
+        .museRoutingMainChatHint: "Incoming messages go to your main Muse conversation.",
+        .museRoutingAccountSubchat: "Dedicated sub-chat for this account",
+        .museRoutingAccountSubchatHint: "All messages from this account go to one Muse sub-chat.",
+        .museRoutingContactSubchat: "One sub-chat per contact or chat",
+        .museRoutingContactSubchatHint: "Each WhatsApp or Telegram chat gets its own Muse sub-chat.",
+        .museSubchatName: "Sub-chat name (optional)",
+        .museSubchatNameHint: "Leave empty to use a name based on this account.",
+        .museForwardToMuse: "Forward incoming messages to Muse",
+        .museForwardingOff: "Forwarding off",
+        .museRoutingBadgeMain: "Main chat",
+        .museRoutingBadgeAccount: "Sub-chat: %@",
+        .museRoutingBadgeContact: "Per-contact sub-chat",
+        .museRoutingChange: "Route in Muse",
     ]
 
     private static let italian: [LocalizationKey: String] = [
@@ -742,6 +772,21 @@ public final class AppLocalization: @unchecked Sendable {
         .removeAccountTitle: "Rimuovere questo account?",
         .removeAccountMessage: "“%@” verrà rimosso da questo Mac. Potrai collegarlo di nuovo in seguito.",
         .phoneRequired: "Inserisci il numero di telefono di questo account WhatsApp.",
+        .museRoutingTitle: "Dove inviare i messaggi in Muse",
+        .museRoutingMainChat: "Chat principale",
+        .museRoutingMainChatHint: "I messaggi in arrivo vanno nella conversazione principale di Muse.",
+        .museRoutingAccountSubchat: "Sotto-chat dedicata a questo account",
+        .museRoutingAccountSubchatHint: "Tutti i messaggi di questo account vanno in una sola sotto-chat di Muse.",
+        .museRoutingContactSubchat: "Una sotto-chat per ogni contatto o chat",
+        .museRoutingContactSubchatHint: "Ogni chat WhatsApp o Telegram ha la propria sotto-chat in Muse.",
+        .museSubchatName: "Nome sotto-chat (opzionale)",
+        .museSubchatNameHint: "Lascia vuoto per usare un nome basato su questo account.",
+        .museForwardToMuse: "Inoltra i messaggi in arrivo a Muse",
+        .museForwardingOff: "Inoltro disattivato",
+        .museRoutingBadgeMain: "Chat principale",
+        .museRoutingBadgeAccount: "Sotto-chat: %@",
+        .museRoutingBadgeContact: "Sotto-chat per contatto",
+        .museRoutingChange: "Invia a Muse",
     ]
 }
 

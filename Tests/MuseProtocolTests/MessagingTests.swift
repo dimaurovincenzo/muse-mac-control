@@ -178,6 +178,74 @@ struct MessagingTests {
         #expect(MessagingSettings.messagingEnabled == false)
     }
 
+    @Test func oldAccountJSONDecodesWithoutRoutingFields() throws {
+        let json = """
+        {"accounts":[{"id":"wa-one","platform":"whatsapp","label":"One","enabled":true}]}
+        """
+        let decoded = try JSONDecoder().decode(MessagingConfig.self, from: Data(json.utf8))
+        #expect(decoded.accounts.count == 1)
+        #expect(decoded.accounts[0].id == "wa-one")
+        #expect(decoded.accounts[0].museForwardingEnabled == false)
+        #expect(decoded.accounts[0].museRoutingMode == .mainChat)
+        #expect(decoded.accounts[0].museSubchatSlug == nil)
+    }
+
+    @Test func museChatRouterBuildsSafeDeterministicSessionIDs() throws {
+        let main = MessagingAccount(id: "wa-1", platform: .whatsapp, museRoutingMode: .mainChat)
+        #expect(MuseChatRouter.sessionID(for: main, chatID: "chat-a", contactName: "Ada") == nil)
+
+        let accountDefault = MessagingAccount(id: "wa-1", platform: .whatsapp, museRoutingMode: .accountSubchat)
+        #expect(MuseChatRouter.sessionID(for: accountDefault, chatID: "chat-a", contactName: "Ada") == "msg-wa-1")
+
+        let accountCustom = MessagingAccount(
+            id: "wa-1",
+            platform: .whatsapp,
+            museRoutingMode: .accountSubchat,
+            museSubchatSlug: "Work Desk"
+        )
+        #expect(MuseChatRouter.sessionID(for: accountCustom, chatID: "chat-a", contactName: "Ada") == "work-desk")
+
+        let contact = MessagingAccount(id: "wa-1", platform: .whatsapp, museRoutingMode: .contactSubchat)
+        let first = MuseChatRouter.sessionID(for: contact, chatID: "chat-a", contactName: "Ada")
+        let again = MuseChatRouter.sessionID(for: contact, chatID: "chat-a", contactName: "Ada")
+        #expect(first == again)
+        #expect(first?.contains("..") == false)
+        #expect(first?.contains("/") == false)
+        #expect((first?.count ?? 99) <= 64)
+
+        let traversal = MuseChatRouter.sessionID(for: contact, chatID: "../escape", contactName: "../../etc")
+        #expect(traversal?.contains("..") == false)
+        #expect(traversal?.contains("/") == false)
+        #expect((traversal?.count ?? 99) <= 64)
+
+        let emojiA = MuseChatRouter.sessionID(for: contact, chatID: "chat-emoji-a", contactName: "Ada 🎉")
+        let emojiB = MuseChatRouter.sessionID(for: contact, chatID: "chat-emoji-b", contactName: "Ada 🎉")
+        #expect(emojiA != nil)
+        #expect(emojiA != emojiB)
+        #expect(emojiA?.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "-" } == true)
+        #expect((emojiA?.count ?? 99) <= 64)
+
+        let sameNameA = MuseChatRouter.sessionID(for: contact, chatID: "chat-1", contactName: "Sam")
+        let sameNameB = MuseChatRouter.sessionID(for: contact, chatID: "chat-2", contactName: "Sam")
+        #expect(sameNameA != sameNameB)
+
+        let longName = String(repeating: "ContactName", count: 20)
+        let longID = MuseChatRouter.sessionID(for: contact, chatID: "chat-long", contactName: longName)
+        #expect((longID?.count ?? 99) <= 64)
+        #expect(longID?.contains("/") == false)
+    }
+
+    @Test func everyLocalizationKeyIsNonEmptyInEnglishAndItalian() {
+        let english = AppLocalization.catalog(for: .english)
+        let italian = AppLocalization.catalog(for: .italian)
+        #expect(english.count == LocalizationKey.allCases.count)
+        #expect(italian.count == LocalizationKey.allCases.count)
+        for key in LocalizationKey.allCases {
+            #expect(!(english[key] ?? "").isEmpty)
+            #expect(!(italian[key] ?? "").isEmpty)
+        }
+    }
+
     @Test func nativeTelegramArchiveWriterMatchesSQLiteReader() throws {
         let env = try MessagingTestEnv()
         defer { env.cleanup() }

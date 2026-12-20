@@ -492,7 +492,7 @@ public final class NativeTelegramManager: @unchecked Sendable {
                 withLock { chatNames[value.chatId] = value.title }
                 try? archive.updateChatName(chatID: String(value.chatId), name: value.title)
             case .updateNewMessage(let value):
-                try? await store(value.message)
+                try? await store(value.message, live: true)
             case .updateMessageContent(let value):
                 let extracted = NativeTelegramMedia.extract(value.newContent)
                 try? archive.updateMessageContent(
@@ -586,7 +586,7 @@ public final class NativeTelegramManager: @unchecked Sendable {
             }
         }
 
-        func store(_ message: Message) async throws {
+        func store(_ message: Message, live: Bool = false) async throws {
             let chatName = await chatName(message.chatId)
             let sender = await senderInfo(message.senderId)
             let extracted = NativeTelegramMedia.extract(message.content)
@@ -614,6 +614,20 @@ public final class NativeTelegramManager: @unchecked Sendable {
                     "ts": date,
                     "type": extracted.type,
                 ])
+            }
+            if live, !loginOnly, !message.isOutgoing, inserted {
+                let body = extracted.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = body.isEmpty ? (extracted.media ?? "") : body
+                if !text.isEmpty {
+                    MessagingSupervisor.shared.handleIncoming(MessagingIncomingMessage(
+                        accountID: accountID,
+                        chatID: String(message.chatId),
+                        chatName: chatName ?? "",
+                        sender: sender.name ?? "",
+                        text: text,
+                        msgID: String(message.id)
+                    ))
+                }
             }
         }
 

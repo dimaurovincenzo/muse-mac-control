@@ -10,6 +10,9 @@ struct MessagingAccountRow: Identifiable, Equatable {
     var enabled: Bool
     var status: MessagingWorkerStatus
     var lastError: String?
+    var museForwardingEnabled: Bool
+    var museRoutingMode: MuseChatRoutingMode
+    var museSubchatSlug: String
 }
 
 enum MessagingSheet: Identifiable, Equatable {
@@ -69,6 +72,9 @@ final class MessagingPanelModel: ObservableObject {
     @Published var canReuseTelegramAPI = false
     @Published var telegramPasswordHint = ""
     @Published var pendingRemove: MessagingAccountRow?
+    @Published var draftForwardToMuse = true
+    @Published var draftRoutingMode: MuseChatRoutingMode = .mainChat
+    @Published var draftSubchatSlug = ""
 
     private var timer: Timer?
     private var pairProcess: Process?
@@ -102,7 +108,10 @@ final class MessagingPanelModel: ObservableObject {
                 label: account.label.isEmpty ? (account.platform == .whatsapp ? "WhatsApp" : "Telegram") : account.label,
                 enabled: account.enabled,
                 status: snap?.status ?? .stopped,
-                lastError: snap?.lastError
+                lastError: snap?.lastError,
+                museForwardingEnabled: account.museForwardingEnabled,
+                museRoutingMode: account.museRoutingMode,
+                museSubchatSlug: account.museSubchatSlug ?? ""
             )
         }
         if enabled, !killSwitch {
@@ -148,6 +157,7 @@ final class MessagingPanelModel: ObservableObject {
         if let existingID, let account = try? MessagingStoreFiles.account(id: existingID) {
             draftID = account.id
             draftLabel = account.label.isEmpty ? AppLocalization.shared.string(.whatsapp) : account.label
+            loadDraftRouting(account)
         } else {
             draftLabel = MessagingAccountIDs.defaultLabel(
                 platform: .whatsapp,
@@ -166,6 +176,7 @@ final class MessagingPanelModel: ObservableObject {
         if let existingID, let account = try? MessagingStoreFiles.account(id: existingID) {
             draftID = account.id
             draftLabel = account.label.isEmpty ? AppLocalization.shared.string(.telegram) : account.label
+            loadDraftRouting(account)
             if let creds = MessagingStoreFiles.telegramCredentials(accountID: existingID) {
                 draftAPIID = creds.id
                 draftAPIHash = creds.hash
@@ -422,10 +433,14 @@ final class MessagingPanelModel: ObservableObject {
         try MessagingStoreFiles.validateAccountID(id)
         draftID = id
         var config = MessagingStoreFiles.loadConfig()
+        let slug = sanitizedDraftSlug()
         if let index = config.accounts.firstIndex(where: { $0.id == id }) {
             config.accounts[index].label = draftLabel
             config.accounts[index].platform = platform
             config.accounts[index].enabled = enabled
+            config.accounts[index].museForwardingEnabled = draftForwardToMuse
+            config.accounts[index].museRoutingMode = draftRoutingMode
+            config.accounts[index].museSubchatSlug = slug
             if platform == .telegram { config.accounts[index].sessionName = "account" }
         } else {
             config.accounts.append(MessagingAccount(
@@ -433,7 +448,10 @@ final class MessagingPanelModel: ObservableObject {
                 platform: platform,
                 label: draftLabel,
                 enabled: enabled,
-                sessionName: platform == .telegram ? "account" : nil
+                sessionName: platform == .telegram ? "account" : nil,
+                museForwardingEnabled: draftForwardToMuse,
+                museRoutingMode: draftRoutingMode,
+                museSubchatSlug: slug
             ))
         }
         try MessagingStoreFiles.saveConfig(config)
@@ -459,6 +477,38 @@ final class MessagingPanelModel: ObservableObject {
         codeCopied = false
         canReuseTelegramAPI = false
         telegramPasswordHint = ""
+        draftForwardToMuse = true
+        draftRoutingMode = .mainChat
+        draftSubchatSlug = ""
+    }
+
+    func updateAccountRouting(
+        id: String,
+        forwarding: Bool? = nil,
+        mode: MuseChatRoutingMode? = nil,
+        slug: String? = nil
+    ) {
+        var config = MessagingStoreFiles.loadConfig()
+        guard let index = config.accounts.firstIndex(where: { $0.id == id }) else { return }
+        if let forwarding { config.accounts[index].museForwardingEnabled = forwarding }
+        if let mode { config.accounts[index].museRoutingMode = mode }
+        if let slug {
+            let cleaned = MuseChatRouter.safeSlug(slug)
+            config.accounts[index].museSubchatSlug = cleaned.isEmpty ? nil : cleaned
+        }
+        try? MessagingStoreFiles.saveConfig(config)
+        refresh()
+    }
+
+    private func loadDraftRouting(_ account: MessagingAccount) {
+        draftForwardToMuse = account.museForwardingEnabled
+        draftRoutingMode = account.museRoutingMode
+        draftSubchatSlug = account.museSubchatSlug ?? ""
+    }
+
+    private func sanitizedDraftSlug() -> String? {
+        let cleaned = MuseChatRouter.safeSlug(draftSubchatSlug)
+        return cleaned.isEmpty ? nil : cleaned
     }
 
     private func watchPairOutput(_ process: Process) {
@@ -736,39 +786,89 @@ struct MessagingPanelView: View {
     }
 
     private func accountRow(_ row: MessagingAccountRow) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: row.platform == .whatsapp ? "phone.fill" : "paperplane.fill")
-                .foregroundStyle(row.platform == .whatsapp ? Color.green : Color.blue)
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.label).font(.system(size: 13, weight: .semibold))
-                TonePill(
-                    title: row.platform == .whatsapp ? localization.t(.whatsapp) : localization.t(.telegram),
-                    tone: .neutral
-                )
-            }
-            Spacer()
-            TonePill(title: statusTitle(row.status), tone: statusTone(row.status))
-            Button(row.status == .running || row.status == .starting ? localization.t(.messagingStop) : localization.t(.messagingStart)) {
-                if row.status == .running || row.status == .starting {
-                    model.stopAccount(row.id)
-                } else {
-                    model.startAccount(row.id)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: row.platform == .whatsapp ? "phone.fill" : "paperplane.fill")
+                    .foregroundStyle(row.platform == .whatsapp ? Color.green : Color.blue)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.label).font(.system(size: 13, weight: .semibold))
+                    HStack(spacing: 6) {
+                        TonePill(
+                            title: row.platform == .whatsapp ? localization.t(.whatsapp) : localization.t(.telegram),
+                            tone: .neutral
+                        )
+                        TonePill(title: routingBadge(row), tone: row.museForwardingEnabled ? .neutral : .warn)
+                    }
                 }
-            }
-            .disabled(!model.enabled || model.killSwitch)
-            Button(localization.t(.messagingRelink)) {
-                if row.platform == .whatsapp {
-                    model.openWhatsApp(existingID: row.id)
-                } else {
-                    model.openTelegram(existingID: row.id)
+                Spacer()
+                TonePill(title: statusTitle(row.status), tone: statusTone(row.status))
+                Button(row.status == .running || row.status == .starting ? localization.t(.messagingStop) : localization.t(.messagingStart)) {
+                    if row.status == .running || row.status == .starting {
+                        model.stopAccount(row.id)
+                    } else {
+                        model.startAccount(row.id)
+                    }
                 }
+                .disabled(!model.enabled || model.killSwitch)
+                Button(localization.t(.messagingRelink)) {
+                    if row.platform == .whatsapp {
+                        model.openWhatsApp(existingID: row.id)
+                    } else {
+                        model.openTelegram(existingID: row.id)
+                    }
+                }
+                .disabled(!model.enabled)
+                Button(localization.t(.messagingRemove)) { model.pendingRemove = row }
             }
-            .disabled(!model.enabled)
-            Button(localization.t(.messagingRemove)) { model.pendingRemove = row }
+            HStack(spacing: 10) {
+                Toggle(localization.t(.museForwardToMuse), isOn: Binding(
+                    get: { row.museForwardingEnabled },
+                    set: { model.updateAccountRouting(id: row.id, forwarding: $0) }
+                ))
+                .toggleStyle(.switch)
+                .font(.system(size: 11))
+                Spacer()
+                Picker(localization.t(.museRoutingChange), selection: Binding(
+                    get: { row.museRoutingMode },
+                    set: { model.updateAccountRouting(id: row.id, mode: $0) }
+                )) {
+                    Text(localization.t(.museRoutingMainChat)).tag(MuseChatRoutingMode.mainChat)
+                    Text(localization.t(.museRoutingAccountSubchat)).tag(MuseChatRoutingMode.accountSubchat)
+                    Text(localization.t(.museRoutingContactSubchat)).tag(MuseChatRoutingMode.contactSubchat)
+                }
+                .labelsHidden()
+                .frame(maxWidth: 240)
+            }
+            if row.museRoutingMode == .accountSubchat {
+                TextField(localization.t(.museSubchatName), text: Binding(
+                    get: { row.museSubchatSlug },
+                    set: { model.updateAccountRouting(id: row.id, slug: $0) }
+                ))
+                .font(.system(size: 12))
+            }
         }
         .padding(10)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func routingBadge(_ row: MessagingAccountRow) -> String {
+        if !row.museForwardingEnabled { return localization.t(.museForwardingOff) }
+        switch row.museRoutingMode {
+        case .mainChat:
+            return localization.t(.museRoutingBadgeMain)
+        case .accountSubchat:
+            let account = MessagingAccount(
+                id: row.id,
+                platform: row.platform,
+                museRoutingMode: .accountSubchat,
+                museSubchatSlug: row.museSubchatSlug.isEmpty ? nil : row.museSubchatSlug
+            )
+            let slug = MuseChatRouter.sessionID(for: account, chatID: "", contactName: nil) ?? "msg-\(row.id)"
+            return localization.format(.museRoutingBadgeAccount, slug)
+        case .contactSubchat:
+            return localization.t(.museRoutingBadgeContact)
+        }
     }
 
     private func statusTitle(_ status: MessagingWorkerStatus) -> String {
@@ -807,7 +907,7 @@ struct WhatsAppWizardSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 520)
+        .frame(width: 560)
     }
 
     private var whatsAppIndex: Int {
@@ -839,6 +939,7 @@ struct WhatsAppWizardSheet: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            MuseRoutingPicker(model: model)
             if !model.sheetStatus.isEmpty {
                 Text(model.sheetStatus)
                     .font(.system(size: 11))
@@ -946,7 +1047,7 @@ struct TelegramWizardSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 540)
+        .frame(width: 560)
     }
 
     private var telegramIndex: Int {
@@ -980,6 +1081,7 @@ struct TelegramWizardSheet: View {
             }
             TextField(localization.t(.telegramAPIID), text: $model.draftAPIID)
             SecureField(localization.t(.telegramAPIHash), text: $model.draftAPIHash)
+            MuseRoutingPicker(model: model)
             if !model.sheetStatus.isEmpty {
                 Text(model.sheetStatus)
                     .font(.system(size: 11))
@@ -1066,6 +1168,45 @@ struct TelegramWizardSheet: View {
                 Button(localization.t(.done)) { model.closeSheet() }
                     .keyboardShortcut(.defaultAction)
             }
+        }
+    }
+}
+
+private struct MuseRoutingPicker: View {
+    @ObservedObject var model: MessagingPanelModel
+    @ObservedObject var localization = LocalizationController.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(localization.t(.museForwardToMuse), isOn: $model.draftForwardToMuse)
+                .toggleStyle(.switch)
+            Text(localization.t(.museRoutingTitle))
+                .font(.system(size: 12, weight: .semibold))
+            Picker(localization.t(.museRoutingTitle), selection: $model.draftRoutingMode) {
+                Text(localization.t(.museRoutingMainChat)).tag(MuseChatRoutingMode.mainChat)
+                Text(localization.t(.museRoutingAccountSubchat)).tag(MuseChatRoutingMode.accountSubchat)
+                Text(localization.t(.museRoutingContactSubchat)).tag(MuseChatRoutingMode.contactSubchat)
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            Text(routingHint)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if model.draftRoutingMode == .accountSubchat {
+                TextField(localization.t(.museSubchatName), text: $model.draftSubchatSlug)
+                Text(localization.t(.museSubchatNameHint))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var routingHint: String {
+        switch model.draftRoutingMode {
+        case .mainChat: return localization.t(.museRoutingMainChatHint)
+        case .accountSubchat: return localization.t(.museRoutingAccountSubchatHint)
+        case .contactSubchat: return localization.t(.museRoutingContactSubchatHint)
         }
     }
 }

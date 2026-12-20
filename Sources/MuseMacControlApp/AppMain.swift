@@ -135,6 +135,7 @@ final class AppRuntime: @unchecked Sendable {
         self.store = store
         let supervisor = ConnectionSupervisor(store: store, api: MuseAPIClient(), cache: cache)
         self.supervisor = supervisor
+        MessagingSupervisor.shared.attachConnection(supervisor)
         monitor = LifecycleMonitor(
             sleep: WorkspaceSleepSource(),
             network: PathMonitorSource(),

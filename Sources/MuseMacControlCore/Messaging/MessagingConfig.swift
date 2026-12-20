@@ -1,8 +1,15 @@
+import CryptoKit
 import Foundation
 
 public enum MessagingPlatform: String, Codable, Sendable, Equatable {
     case whatsapp
     case telegram
+}
+
+public enum MuseChatRoutingMode: String, Codable, Sendable, CaseIterable {
+    case mainChat = "main_chat"
+    case accountSubchat = "account_subchat"
+    case contactSubchat = "contact_subchat"
 }
 
 public struct MessagingAccount: Codable, Sendable, Equatable {
@@ -11,20 +18,119 @@ public struct MessagingAccount: Codable, Sendable, Equatable {
     public var label: String
     public var enabled: Bool
     public var sessionName: String?
+    /// Existing `accounts.json` files omit this key; decode as `false` so old accounts stay silent until the user turns forwarding on.
+    public var museForwardingEnabled: Bool
+    public var museRoutingMode: MuseChatRoutingMode
+    public var museSubchatSlug: String?
 
     public init(
         id: String,
         platform: MessagingPlatform,
         label: String = "",
         enabled: Bool = true,
-        sessionName: String? = nil
+        sessionName: String? = nil,
+        museForwardingEnabled: Bool = false,
+        museRoutingMode: MuseChatRoutingMode = .mainChat,
+        museSubchatSlug: String? = nil
     ) {
         self.id = id
         self.platform = platform
         self.label = label
         self.enabled = enabled
         self.sessionName = sessionName
+        self.museForwardingEnabled = museForwardingEnabled
+        self.museRoutingMode = museRoutingMode
+        self.museSubchatSlug = museSubchatSlug
     }
+
+    enum CodingKeys: String, CodingKey {
+        case id, platform, label, enabled, sessionName
+        case museForwardingEnabled, museRoutingMode, museSubchatSlug
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        platform = try container.decode(MessagingPlatform.self, forKey: .platform)
+        label = try container.decodeIfPresent(String.self, forKey: .label) ?? ""
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        sessionName = try container.decodeIfPresent(String.self, forKey: .sessionName)
+        museForwardingEnabled = try container.decodeIfPresent(Bool.self, forKey: .museForwardingEnabled) ?? false
+        museRoutingMode = try container.decodeIfPresent(MuseChatRoutingMode.self, forKey: .museRoutingMode) ?? .mainChat
+        museSubchatSlug = try container.decodeIfPresent(String.self, forKey: .museSubchatSlug)
+    }
+}
+
+/// Builds a Muse `session_id` that is lowercase, path-safe, and at most 64 characters.
+public enum MuseChatRouter {
+    public static let maxSessionIDLength = 64
+
+    public static func sessionID(
+        for account: MessagingAccount,
+        chatID: String,
+        contactName: String?
+    ) -> String? {
+        switch account.museRoutingMode {
+        case .mainChat:
+            return nil
+        case .accountSubchat:
+            if let custom = account.museSubchatSlug, !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let slug = safeSlug(custom)
+                if !slug.isEmpty { return clip(slug) }
+            }
+            return clip("msg-\(safeSlug(account.id).ifEmpty("account"))")
+        case .contactSubchat:
+            let accountSlug = safeSlug(account.id).ifEmpty("account")
+            let contactSource = (contactName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? chatID
+            let contactSlug = safeSlug(contactSource).ifEmpty("chat")
+            let hash = shortHash("\(account.id)\n\(chatID)")
+            return fit(prefix: "msg-\(accountSlug)-", middle: contactSlug, suffix: "-\(hash)")
+        }
+    }
+
+    public static func safeSlug(_ raw: String) -> String {
+        let folded = raw.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        var out = ""
+        var dash = false
+        for scalar in folded.lowercased().unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar), scalar.isASCII {
+                out.unicodeScalars.append(scalar)
+                dash = false
+            } else if !out.isEmpty, !dash {
+                out.append("-")
+                dash = true
+            }
+        }
+        if out.hasSuffix("-") { out.removeLast() }
+        out = out.replacingOccurrences(of: "..", with: "-")
+        while out.contains("--") { out = out.replacingOccurrences(of: "--", with: "-") }
+        if out.hasPrefix("-") { out.removeFirst() }
+        if out.hasSuffix("-") { out.removeLast() }
+        return clip(out)
+    }
+
+    private static func shortHash(_ text: String) -> String {
+        let digest = SHA256.hash(data: Data(text.utf8))
+        return digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func clip(_ value: String) -> String {
+        var clipped = String(value.prefix(maxSessionIDLength))
+        while clipped.hasSuffix("-") { clipped.removeLast() }
+        return clipped
+    }
+
+    private static func fit(prefix: String, middle: String, suffix: String) -> String {
+        let budget = max(1, maxSessionIDLength - prefix.count - suffix.count)
+        var body = String(middle.prefix(budget))
+        while body.hasSuffix("-") { body.removeLast() }
+        if body.isEmpty { body = "c" }
+        return clip(prefix + body + suffix)
+    }
+}
+
+private extension String {
+    func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
 }
 
 public struct MessagingConfig: Codable, Sendable, Equatable {

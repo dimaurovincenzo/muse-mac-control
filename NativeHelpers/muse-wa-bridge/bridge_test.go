@@ -13,6 +13,19 @@ import (
 	"time"
 )
 
+func TestIncomingMessageEventShape(t *testing.T) {
+	got := incomingMessageEvent("wa-1", "chat-a", "Ada", "Ada", "hello", "m1", 1700000000)
+	if got["type"] != "incoming_message" {
+		t.Fatalf("type: %v", got["type"])
+	}
+	if got["account_id"] != "wa-1" || got["chat_id"] != "chat-a" || got["text"] != "hello" {
+		t.Fatalf("payload: %v", got)
+	}
+	if got["msg_id"] != "m1" || got["timestamp"] != int64(1700000000) {
+		t.Fatalf("ids: %v", got)
+	}
+}
+
 func TestParseCLI(t *testing.T) {
 	got, err := parseCLI([]string{"listen"})
 	if err != nil || got.Mode != "listen" {

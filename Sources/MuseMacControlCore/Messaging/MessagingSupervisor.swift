@@ -34,8 +34,60 @@ public final class MessagingSupervisor: @unchecked Sendable {
     private var pairingIDs: Set<String> = []
     private var monitor: DispatchSourceTimer?
     private var stopped = true
+    private var connection: ConnectionSupervisor?
+    private var pendingForwards: [String: PendingForward] = [:]
+    private var seenMessageKeys: [String] = []
+    private var seenMessageSet: Set<String> = []
 
     public init() {}
+
+    public func attachConnection(_ supervisor: ConnectionSupervisor) {
+        lock.lock()
+        connection = supervisor
+        lock.unlock()
+    }
+
+    /// Routes one live incoming message to Muse when forwarding is enabled for that account.
+    public func handleIncoming(_ incoming: MessagingIncomingMessage) {
+        guard MessagingSettings.messagingEnabled, !KillSwitch.shared.isActive() else { return }
+        guard let account = try? MessagingStoreFiles.account(id: incoming.accountID),
+              account.enabled, account.museForwardingEnabled else { return }
+        let text = incoming.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !incoming.chatID.isEmpty, !text.isEmpty else { return }
+        let dedup = "\(incoming.accountID)|\(incoming.chatID)|\(incoming.msgID.isEmpty ? text : incoming.msgID)"
+        lock.lock()
+        if seenMessageSet.contains(dedup) {
+            lock.unlock()
+            return
+        }
+        seenMessageSet.insert(dedup)
+        seenMessageKeys.append(dedup)
+        if seenMessageKeys.count > 256 {
+            let dropped = seenMessageKeys.removeFirst()
+            seenMessageSet.remove(dropped)
+        }
+        let key = "\(incoming.accountID)|\(incoming.chatID)"
+        let line = Self.envelope(account: account, incoming: incoming, text: text)
+        if var pending = pendingForwards[key] {
+            pending.lines.append(line)
+            pending.account = account
+            pending.chatID = incoming.chatID
+            pending.chatName = incoming.chatName
+            pendingForwards[key] = pending
+            lock.unlock()
+            return
+        }
+        pendingForwards[key] = PendingForward(
+            account: account,
+            chatID: incoming.chatID,
+            chatName: incoming.chatName,
+            lines: [line]
+        )
+        lock.unlock()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.flushForward(key)
+        }
+    }
 
     public static func detectTools() -> MessagingRuntimeTools {
         MessagingRuntimeTools(ffmpeg: findExecutable("ffmpeg"))
@@ -282,9 +334,12 @@ public final class MessagingSupervisor: @unchecked Sendable {
                 worker.status = NativeTelegramManager.shared.workerStatus(accountID: account.id)
                 if worker.status == .stopped { worker.status = .starting }
             } else {
-                let process = try spawnWhatsApp(account)
-                worker.process = process
+                let spawned = try spawnWhatsApp(account)
+                worker.process = spawned.process
+                worker.stdout = spawned.stdout
+                worker.stdoutBuffer = ""
                 worker.status = .running
+                attachWhatsAppOutput(accountID: account.id, pipe: spawned.stdout)
             }
             worker.backoff = 2
         } catch {
@@ -295,7 +350,7 @@ public final class MessagingSupervisor: @unchecked Sendable {
         workers[account.id] = worker
     }
 
-    private func spawnWhatsApp(_ account: MessagingAccount) throws -> Process {
+    private func spawnWhatsApp(_ account: MessagingAccount) throws -> (process: Process, stdout: Pipe) {
         let dir = try MessagingStoreFiles.accountDir(id: account.id)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [
             .posixPermissions: 0o700,
@@ -312,10 +367,86 @@ public final class MessagingSupervisor: @unchecked Sendable {
         env["WA_DATA_DIR"] = dir.path
         env["WA_MEDIA_ALLOW_DIR"] = dir.path
         process.environment = env
-        process.standardOutput = FileHandle.nullDevice
+        let stdout = Pipe()
+        process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
         try process.run()
-        return process
+        return (process, stdout)
+    }
+
+    private func attachWhatsAppOutput(accountID: String, pipe: Pipe) {
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            self?.consumeWhatsAppOutput(accountID: accountID, chunk: text)
+        }
+    }
+
+    private func consumeWhatsAppOutput(accountID: String, chunk: String) {
+        lock.lock()
+        workers[accountID]?.stdoutBuffer += chunk
+        let buffer = workers[accountID]?.stdoutBuffer ?? ""
+        let parts = buffer.split(separator: "\n", omittingEmptySubsequences: false)
+        let complete = buffer.hasSuffix("\n") ? parts : parts.dropLast()
+        workers[accountID]?.stdoutBuffer = buffer.hasSuffix("\n") ? "" : String(parts.last ?? "")
+        lock.unlock()
+        for line in complete {
+            guard let incoming = Self.parseIncomingJSON(String(line), fallbackAccountID: accountID) else { continue }
+            handleIncoming(incoming)
+        }
+    }
+
+    private func flushForward(_ key: String) {
+        lock.lock()
+        let pending = pendingForwards.removeValue(forKey: key)
+        let supervisor = connection
+        lock.unlock()
+        guard let pending, MessagingSettings.messagingEnabled, !KillSwitch.shared.isActive() else { return }
+        guard let account = try? MessagingStoreFiles.account(id: pending.account.id),
+              account.enabled, account.museForwardingEnabled else { return }
+        var message = pending.lines.joined(separator: "\n")
+        if message.count > 3500 { message = String(message.prefix(3500)) }
+        let sessionID = MuseChatRouter.sessionID(
+            for: account,
+            chatID: pending.chatID,
+            contactName: pending.chatName
+        )
+        Task {
+            await supervisor?.sendIncomingChatToMuse(message: message, sessionID: sessionID)
+        }
+    }
+
+    static func parseIncomingJSON(_ line: String, fallbackAccountID: String) -> MessagingIncomingMessage? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{"),
+              let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (obj["type"] as? String) == "incoming_message" else {
+            return nil
+        }
+        let accountID = (obj["account_id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackAccountID
+        let chatID = obj["chat_id"] as? String ?? ""
+        let text = obj["text"] as? String ?? ""
+        guard !accountID.isEmpty, !chatID.isEmpty, !text.isEmpty else { return nil }
+        return MessagingIncomingMessage(
+            accountID: accountID,
+            chatID: chatID,
+            chatName: obj["chat_name"] as? String ?? "",
+            sender: obj["sender"] as? String ?? "",
+            text: text,
+            msgID: obj["msg_id"] as? String ?? ""
+        )
+    }
+
+    static func envelope(account: MessagingAccount, incoming: MessagingIncomingMessage, text: String) -> String {
+        let platform = account.platform == .whatsapp ? "WhatsApp" : "Telegram"
+        let label = account.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let accountLabel = label.isEmpty ? platform : label
+        let chat = incoming.chatName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chatLabel = chat.isEmpty ? incoming.chatID : chat
+        let sender = incoming.sender.trimmingCharacters(in: .whitespacesAndNewlines)
+        let senderLabel = sender.isEmpty ? chatLabel : sender
+        return "[\(platform) · \(accountLabel) · \(chatLabel)] \(senderLabel): \(text)"
     }
 
     private func stopAllLocked() {
@@ -335,6 +466,11 @@ public final class MessagingSupervisor: @unchecked Sendable {
         if worker.account.platform == .telegram {
             NativeTelegramManager.shared.stopAccount(id)
         }
+        if let pipe = worker.stdout {
+            pipe.fileHandleForReading.readabilityHandler = nil
+        }
+        worker.stdout = nil
+        worker.stdoutBuffer = ""
         if let process = worker.process, process.isRunning {
             process.terminate()
             let pid = process.processIdentifier
@@ -354,9 +490,43 @@ public final class MessagingSupervisor: @unchecked Sendable {
     private struct Worker {
         var account: MessagingAccount
         var process: Process?
+        var stdout: Pipe?
+        var stdoutBuffer: String = ""
         var status: MessagingWorkerStatus = .stopped
         var lastError: String?
         var backoff: Int = 2
+    }
+
+    private struct PendingForward {
+        var account: MessagingAccount
+        var chatID: String
+        var chatName: String
+        var lines: [String]
+    }
+}
+
+public struct MessagingIncomingMessage: Sendable, Equatable {
+    public var accountID: String
+    public var chatID: String
+    public var chatName: String
+    public var sender: String
+    public var text: String
+    public var msgID: String
+
+    public init(
+        accountID: String,
+        chatID: String,
+        chatName: String = "",
+        sender: String = "",
+        text: String,
+        msgID: String = ""
+    ) {
+        self.accountID = accountID
+        self.chatID = chatID
+        self.chatName = chatName
+        self.sender = sender
+        self.text = text
+        self.msgID = msgID
     }
 }
 

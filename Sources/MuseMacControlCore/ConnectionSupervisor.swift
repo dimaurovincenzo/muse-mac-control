@@ -216,6 +216,23 @@ public actor ConnectionSupervisor: LinkControlling {
         _ = await refresher.refreshIfStale()
     }
 
+    /// Posts an incoming messaging turn to Muse. Disconnected sessions and the kill switch are logged and ignored.
+    public func sendIncomingChatToMuse(message: String, sessionID: String?) async {
+        if killSwitchActive() {
+            note(.info, category: "messaging", "muse chat skipped: kill switch")
+            return
+        }
+        guard let session else {
+            note(.info, category: "messaging", "muse chat skipped: disconnected")
+            return
+        }
+        do {
+            _ = try await session.sendChat(message: message, sessionID: sessionID)
+        } catch {
+            note(.error, category: "messaging", "muse chat send failed")
+        }
+    }
+
     public func reconnectWithBackoffReset() async {
         guard allowConnect else { return }
         suspended = false

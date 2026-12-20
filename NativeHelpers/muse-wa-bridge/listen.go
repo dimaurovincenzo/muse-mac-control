@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -173,10 +174,37 @@ func (s *session) storeEvent(m *events.Message, live, seen bool) {
 			"ts": m.Info.Timestamp.UTC().Format(time.RFC3339Nano), "type": msgType(x),
 		})
 	}
+	if live && out == 0 && inserted {
+		text := firstNonEmpty(x.Text, x.Media)
+		if text != "" {
+			emitJSON(incomingMessageEvent(
+				filepath.Base(s.cfg.DataDir),
+				chat,
+				cname,
+				firstNonEmpty(s.archive.contactName(sender), m.Info.PushName, sender),
+				text,
+				m.Info.ID,
+				m.Info.Timestamp.Unix(),
+			))
+		}
+	}
 	if out == 0 && mediaInfo(m.Message) != nil {
 		go func() {
 			_, _ = s.cacheMedia(context.Background(), chat, m.Info.ID, m.Message, false)
 		}()
+	}
+}
+
+func incomingMessageEvent(accountID, chatID, chatName, sender, text, msgID string, timestamp int64) map[string]any {
+	return map[string]any{
+		"type":       "incoming_message",
+		"account_id": accountID,
+		"chat_id":    chatID,
+		"chat_name":  chatName,
+		"sender":     sender,
+		"text":       text,
+		"msg_id":     msgID,
+		"timestamp":  timestamp,
 	}
 }
 
