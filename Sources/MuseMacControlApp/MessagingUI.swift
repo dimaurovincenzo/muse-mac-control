@@ -24,6 +24,17 @@ enum MessagingSheet: Identifiable, Equatable {
     }
 }
 
+enum WhatsAppWizardStep: Equatable {
+    case setup
+    case link
+    case done
+}
+
+enum WhatsAppLinkMethod: Equatable {
+    case qr
+    case code
+}
+
 enum TelegramLoginStep: Equatable {
     case details
     case otp
@@ -50,8 +61,14 @@ final class MessagingPanelModel: ObservableObject {
     @Published var pairingCode = ""
     @Published var qrImage: NSImage?
     @Published var telegramStep: TelegramLoginStep = .details
+    @Published var whatsAppStep: WhatsAppWizardStep = .setup
+    @Published var whatsAppMethod: WhatsAppLinkMethod = .qr
     @Published var sheetBusy = false
     @Published var sheetStatus = ""
+    @Published var codeCopied = false
+    @Published var canReuseTelegramAPI = false
+    @Published var telegramPasswordHint = ""
+    @Published var pendingRemove: MessagingAccountRow?
 
     private var timer: Timer?
     private var pairProcess: Process?
@@ -82,7 +99,7 @@ final class MessagingPanelModel: ObservableObject {
             return MessagingAccountRow(
                 id: account.id,
                 platform: account.platform,
-                label: account.label.isEmpty ? account.id : account.label,
+                label: account.label.isEmpty ? (account.platform == .whatsapp ? "WhatsApp" : "Telegram") : account.label,
                 enabled: account.enabled,
                 status: snap?.status ?? .stopped,
                 lastError: snap?.lastError
@@ -90,6 +107,9 @@ final class MessagingPanelModel: ObservableObject {
         }
         if enabled, !killSwitch {
             MessagingSupervisor.shared.startIfEnabled()
+        }
+        if whatsAppStep == .link {
+            completeWhatsAppPairIfReady()
         }
     }
 
@@ -119,6 +139,7 @@ final class MessagingPanelModel: ObservableObject {
 
     func removeAccount(_ id: String) {
         try? MessagingSupervisor.shared.removeAccount(id)
+        pendingRemove = nil
         refresh()
     }
 
@@ -126,8 +147,16 @@ final class MessagingPanelModel: ObservableObject {
         resetDraft()
         if let existingID, let account = try? MessagingStoreFiles.account(id: existingID) {
             draftID = account.id
-            draftLabel = account.label
+            draftLabel = account.label.isEmpty ? AppLocalization.shared.string(.whatsapp) : account.label
+        } else {
+            draftLabel = MessagingAccountIDs.defaultLabel(
+                platform: .whatsapp,
+                existing: MessagingStoreFiles.loadConfig().accounts,
+                platformName: AppLocalization.shared.string(.whatsapp)
+            )
         }
+        whatsAppStep = .setup
+        whatsAppMethod = .qr
         sheet = .whatsapp(existingID: existingID)
     }
 
@@ -136,18 +165,29 @@ final class MessagingPanelModel: ObservableObject {
         telegramStep = .details
         if let existingID, let account = try? MessagingStoreFiles.account(id: existingID) {
             draftID = account.id
-            draftLabel = account.label
+            draftLabel = account.label.isEmpty ? AppLocalization.shared.string(.telegram) : account.label
             if let creds = MessagingStoreFiles.telegramCredentials(accountID: existingID) {
                 draftAPIID = creds.id
                 draftAPIHash = creds.hash
             }
+        } else {
+            draftLabel = MessagingAccountIDs.defaultLabel(
+                platform: .telegram,
+                existing: MessagingStoreFiles.loadConfig().accounts,
+                platformName: AppLocalization.shared.string(.telegram)
+            )
         }
+        canReuseTelegramAPI = MessagingStoreFiles.anyTelegramCredentials(excluding: existingID) != nil
         sheet = .telegram(existingID: existingID)
     }
 
     func closeSheet() {
         stopPairWatch()
-        if case .whatsapp = sheet, !draftID.isEmpty {
+        if case .whatsapp = sheet, !draftID.isEmpty, whatsAppStep != .done {
+            MessagingSupervisor.shared.endPairing(draftID, startListener: false)
+        }
+        if case .telegram = sheet, !draftID.isEmpty, telegramStep != .done {
+            NativeTelegramManager.shared.stopAccount(draftID)
             MessagingSupervisor.shared.endPairing(draftID, startListener: false)
         }
         sheet = nil
@@ -159,16 +199,32 @@ final class MessagingPanelModel: ObservableObject {
         sheetStatus = ""
         pairingCode = ""
         qrImage = nil
+        codeCopied = false
+        let loc = AppLocalization.shared
+        let name = draftLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            sheetStatus = loc.string(.accountNameRequired)
+            return
+        }
+        draftLabel = name
+        if whatsAppMethod == .code {
+            let phone = normalizedPhone(draftPhone)
+            guard !phone.isEmpty else {
+                sheetStatus = loc.string(.phoneRequired)
+                return
+            }
+            draftPhone = phone
+        }
         do {
+            assignDraftID(platform: .whatsapp)
             try persistDraft(platform: .whatsapp, enabled: false)
             MessagingSupervisor.shared.beginPairing(draftID)
-            let process = try MessagingRuntimeSupport.startWhatsAppPair(
-                accountID: draftID,
-                phone: draftPhone.isEmpty ? nil : draftPhone
-            )
+            let phone = whatsAppMethod == .code ? draftPhone : nil
+            let process = try MessagingRuntimeSupport.startWhatsAppPair(accountID: draftID, phone: phone)
             pairProcess = process
             pairOutput = ""
             sheetBusy = true
+            whatsAppStep = .link
             watchPairOutput(process)
             startQRWatch()
         } catch {
@@ -176,22 +232,83 @@ final class MessagingPanelModel: ObservableObject {
         }
     }
 
+    func retryWhatsAppPair() {
+        stopPairWatch()
+        if !draftID.isEmpty {
+            MessagingSupervisor.shared.endPairing(draftID, startListener: false)
+        }
+        beginWhatsAppPair()
+    }
+
+    func backWhatsAppSetup() {
+        stopPairWatch()
+        if !draftID.isEmpty {
+            MessagingSupervisor.shared.endPairing(draftID, startListener: false)
+        }
+        pairingCode = ""
+        qrImage = nil
+        sheetBusy = false
+        sheetStatus = ""
+        whatsAppStep = .setup
+    }
+
+    func copyPairingCode() {
+        guard !pairingCode.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(pairingCode, forType: .string)
+        codeCopied = true
+    }
+
+    func reuseSavedTelegramAPI() {
+        guard let creds = MessagingStoreFiles.anyTelegramCredentials(excluding: draftID.isEmpty ? nil : draftID) else { return }
+        draftAPIID = creds.id
+        draftAPIHash = creds.hash
+        sheetStatus = ""
+    }
+
     func sendTelegramCode() {
         sheetStatus = ""
+        let loc = AppLocalization.shared
+        let name = draftLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            sheetStatus = loc.string(.accountNameRequired)
+            return
+        }
+        draftLabel = name
+        let phone = normalizedPhone(draftPhone)
+        guard phone.hasPrefix("+"), phone.dropFirst().allSatisfy(\.isNumber), phone.count >= 8 else {
+            sheetStatus = loc.string(.phoneMustStartPlus)
+            return
+        }
+        draftPhone = phone
+        let apiID = draftAPIID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !apiID.isEmpty, apiID.allSatisfy(\.isNumber) else {
+            sheetStatus = loc.string(.apiIDInvalid)
+            return
+        }
+        draftAPIID = apiID
+        let apiHash = draftAPIHash.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let hex = CharacterSet(charactersIn: "0123456789abcdef")
+        guard apiHash.count == 32, apiHash.unicodeScalars.allSatisfy({ hex.contains($0) }) else {
+            sheetStatus = loc.string(.apiHashInvalid)
+            return
+        }
+        draftAPIHash = apiHash
         do {
+            assignDraftID(platform: .telegram)
             try persistDraft(platform: .telegram, enabled: false)
             try MessagingStoreFiles.saveTelegramCredentials(
                 accountID: draftID,
-                apiID: draftAPIID.trimmingCharacters(in: .whitespacesAndNewlines),
-                apiHash: draftAPIHash.trimmingCharacters(in: .whitespacesAndNewlines)
+                apiID: draftAPIID,
+                apiHash: draftAPIHash
             )
             MessagingSupervisor.shared.beginPairing(draftID)
             sheetBusy = true
             let id = draftID
-            let phone = draftPhone
+            let phoneNumber = draftPhone
             Task.detached {
                 do {
-                    let state = try await NativeTelegramManager.shared.startLogin(accountID: id, phoneNumber: phone)
+                    let state = try await NativeTelegramManager.shared.startLogin(accountID: id, phoneNumber: phoneNumber)
                     await MainActor.run {
                         self.sheetBusy = false
                         self.applyTelegramLoginState(state, accountID: id)
@@ -208,6 +325,17 @@ final class MessagingPanelModel: ObservableObject {
         } catch {
             sheetStatus = String(describing: error)
         }
+    }
+
+    func backTelegramDetails() {
+        if !draftID.isEmpty {
+            NativeTelegramManager.shared.stopAccount(draftID)
+            MessagingSupervisor.shared.endPairing(draftID, startListener: false)
+        }
+        draftOTP = ""
+        sheetBusy = false
+        sheetStatus = ""
+        telegramStep = .details
     }
 
     func verifyTelegramOTP() {
@@ -263,7 +391,8 @@ final class MessagingPanelModel: ObservableObject {
             sheetStatus = ""
         case .waitingPassword(let hint):
             telegramStep = .password
-            sheetStatus = hint
+            telegramPasswordHint = hint
+            sheetStatus = ""
         case .waitingPhoneNumber:
             sheetStatus = AppLocalization.shared.string(.telegramSendCode)
         case .error(let message):
@@ -277,9 +406,15 @@ final class MessagingPanelModel: ObservableObject {
 
     private func finishTelegramLogin() {
         telegramStep = .done
-        sheetStatus = AppLocalization.shared.string(.telegramLoginComplete)
+        sheetStatus = ""
         MessagingSupervisor.shared.endPairing(draftID, startListener: MessagingSettings.messagingEnabled && !KillSwitch.shared.isActive())
         refresh()
+    }
+
+    private func assignDraftID(platform: MessagingPlatform) {
+        if !draftID.isEmpty { return }
+        let existing = MessagingStoreFiles.loadConfig().accounts.map(\.id)
+        draftID = MessagingAccountIDs.makeID(platform: platform, label: draftLabel, existingIDs: existing)
     }
 
     private func persistDraft(platform: MessagingPlatform, enabled: Bool) throws {
@@ -319,6 +454,11 @@ final class MessagingPanelModel: ObservableObject {
         sheetStatus = ""
         sheetBusy = false
         telegramStep = .details
+        whatsAppStep = .setup
+        whatsAppMethod = .qr
+        codeCopied = false
+        canReuseTelegramAPI = false
+        telegramPasswordHint = ""
     }
 
     private func watchPairOutput(_ process: Process) {
@@ -347,7 +487,7 @@ final class MessagingPanelModel: ObservableObject {
                 if let code = event["code"], let image = Self.qrImage(from: code) {
                     qrImage = image
                     pairingCode = ""
-                    sheetStatus = AppLocalization.shared.string(.scanWhatsAppQR)
+                    sheetStatus = ""
                 }
             case "pair_code":
                 if let code = event["code"] {
@@ -356,7 +496,7 @@ final class MessagingPanelModel: ObservableObject {
                     sheetStatus = ""
                 }
             case "paired":
-                sheetStatus = AppLocalization.shared.string(.workerRunning)
+                completeWhatsAppPairIfReady(force: true)
             case "error":
                 sheetStatus = event["message"] ?? String(line)
             default:
@@ -366,11 +506,14 @@ final class MessagingPanelModel: ObservableObject {
         if pairingCode.isEmpty, let code = MessagingRuntimeSupport.parseWhatsAppPairingCode(pairOutput) {
             pairingCode = code
         }
+        completeWhatsAppPairIfReady()
     }
 
     private func startQRWatch() {
         qrWatch?.invalidate()
-        qrWatch = nil
+        qrWatch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.completeWhatsAppPairIfReady() }
+        }
     }
 
     private static func qrImage(from payload: String) -> NSImage? {
@@ -378,27 +521,38 @@ final class MessagingPanelModel: ObservableObject {
         filter?.setValue(Data(payload.utf8), forKey: "inputMessage")
         filter?.setValue("M", forKey: "inputCorrectionLevel")
         guard let output = filter?.outputImage else { return nil }
-        let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 12, y: 12))
         let rep = NSCIImageRep(ciImage: scaled)
         let image = NSImage(size: rep.size)
         image.addRepresentation(rep)
         return image
     }
 
-    private func finishWhatsAppPair(exitCode: Int32) {
+    private func completeWhatsAppPairIfReady(force: Bool = false) {
+        guard whatsAppStep == .link, !draftID.isEmpty else { return }
+        guard force || MessagingRuntimeSupport.whatsappLooksPaired(accountID: draftID) else { return }
         stopPairWatch()
         sheetBusy = false
-        if exitCode == 0 || MessagingRuntimeSupport.whatsappLooksPaired(accountID: draftID) {
-            MessagingSupervisor.shared.endPairing(
-                draftID,
-                startListener: MessagingSettings.messagingEnabled && !KillSwitch.shared.isActive()
-            )
-            sheetStatus = AppLocalization.shared.string(.workerRunning)
-            qrImage = nil
-        } else {
-            MessagingSupervisor.shared.endPairing(draftID, startListener: false)
-            sheetStatus = pairOutput.isEmpty ? "pair exited \(exitCode)" : pairOutput
+        MessagingSupervisor.shared.endPairing(
+            draftID,
+            startListener: MessagingSettings.messagingEnabled && !KillSwitch.shared.isActive()
+        )
+        qrImage = nil
+        sheetStatus = ""
+        whatsAppStep = .done
+        refresh()
+    }
+
+    private func finishWhatsAppPair(exitCode: Int32) {
+        if whatsAppStep == .done { return }
+        if MessagingRuntimeSupport.whatsappLooksPaired(accountID: draftID) || exitCode == 0 {
+            completeWhatsAppPairIfReady(force: true)
+            return
         }
+        stopPairWatch()
+        sheetBusy = false
+        MessagingSupervisor.shared.endPairing(draftID, startListener: false)
+        sheetStatus = pairOutput.isEmpty ? "pair exited \(exitCode)" : pairOutput
         refresh()
     }
 
@@ -413,6 +567,13 @@ final class MessagingPanelModel: ObservableObject {
         }
         pairProcess = nil
     }
+}
+
+private func normalizedPhone(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let digits = trimmed.filter(\.isNumber)
+    if trimmed.hasPrefix("+") { return digits.isEmpty ? "" : "+\(digits)" }
+    return digits
 }
 
 struct ControlPanelView: View {
@@ -448,10 +609,28 @@ struct MessagingPanelView: View {
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
             case .whatsapp:
-                WhatsAppPairSheet(model: model)
+                WhatsAppWizardSheet(model: model)
             case .telegram:
-                TelegramLoginSheet(model: model)
+                TelegramWizardSheet(model: model)
             }
+        }
+        .alert(
+            localization.t(.removeAccountTitle),
+            isPresented: Binding(
+                get: { model.pendingRemove != nil },
+                set: { if !$0 { model.pendingRemove = nil } }
+            )
+        ) {
+            Button(localization.t(.messagingRemove), role: .destructive) {
+                if let id = model.pendingRemove?.id {
+                    model.removeAccount(id)
+                }
+            }
+            Button(localization.t(.cancel), role: .cancel) {
+                model.pendingRemove = nil
+            }
+        } message: {
+            Text(localization.format(.removeAccountMessage, model.pendingRemove?.label ?? ""))
         }
         .onReceive(NotificationCenter.default.publisher(for: AppLocalization.didChangeNotification)) { _ in
             model.refresh()
@@ -489,15 +668,11 @@ struct MessagingPanelView: View {
 
     private var healthBanner: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(localization.t(.runtimeHealth))
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-            }
             HStack(spacing: 8) {
                 toolPill(localization.t(.whatsappRuntime), model.health.whatsappBridgeReady)
                 toolPill(localization.t(.telegramRuntime), model.health.telegramEngineReady)
                 toolPill(localization.t(.mediaEngine), model.health.mediaEngineReady)
+                Spacer()
             }
             Text(localization.t(.installDependenciesHint))
                 .font(.system(size: 11))
@@ -512,21 +687,20 @@ struct MessagingPanelView: View {
     }
 
     private var accountList: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(localization.t(.messagingAccounts))
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Button(localization.t(.addWhatsAppAccount)) { model.openWhatsApp() }
-                    .disabled(!model.enabled)
-                Button(localization.t(.addTelegramAccount)) { model.openTelegram() }
-                    .disabled(!model.enabled)
+                if !model.accounts.isEmpty {
+                    Button(localization.t(.connectWhatsApp)) { model.openWhatsApp() }
+                        .disabled(!model.enabled)
+                    Button(localization.t(.connectTelegram)) { model.openTelegram() }
+                        .disabled(!model.enabled)
+                }
             }
             if model.accounts.isEmpty {
-                Text(localization.t(.noMessagingAccounts))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
+                emptyState
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
@@ -542,6 +716,25 @@ struct MessagingPanelView: View {
         .background(cardBackground)
     }
 
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(localization.t(.noMessagingAccounts))
+                .font(.system(size: 15, weight: .semibold))
+            Text(localization.t(.messagingEmptyBody))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button(localization.t(.connectWhatsApp)) { model.openWhatsApp() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!model.enabled)
+                Button(localization.t(.connectTelegram)) { model.openTelegram() }
+                    .disabled(!model.enabled)
+            }
+        }
+        .padding(.vertical, 12)
+    }
+
     private func accountRow(_ row: MessagingAccountRow) -> some View {
         HStack(spacing: 10) {
             Image(systemName: row.platform == .whatsapp ? "phone.fill" : "paperplane.fill")
@@ -549,9 +742,10 @@ struct MessagingPanelView: View {
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.label).font(.system(size: 13, weight: .semibold))
-                Text("\(row.platform == .whatsapp ? localization.t(.whatsapp) : localization.t(.telegram)) · \(row.id)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                TonePill(
+                    title: row.platform == .whatsapp ? localization.t(.whatsapp) : localization.t(.telegram),
+                    tone: .neutral
+                )
             }
             Spacer()
             TonePill(title: statusTitle(row.status), tone: statusTone(row.status))
@@ -563,7 +757,7 @@ struct MessagingPanelView: View {
                 }
             }
             .disabled(!model.enabled || model.killSwitch)
-            Button(localization.t(.messagingPair)) {
+            Button(localization.t(.messagingRelink)) {
                 if row.platform == .whatsapp {
                     model.openWhatsApp(existingID: row.id)
                 } else {
@@ -571,9 +765,9 @@ struct MessagingPanelView: View {
                 }
             }
             .disabled(!model.enabled)
-            Button(localization.t(.messagingRemove)) { model.removeAccount(row.id) }
+            Button(localization.t(.messagingRemove)) { model.pendingRemove = row }
         }
-        .padding(8)
+        .padding(10)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
@@ -597,94 +791,311 @@ struct MessagingPanelView: View {
     }
 }
 
-struct WhatsAppPairSheet: View {
+struct WhatsAppWizardSheet: View {
     @ObservedObject var model: MessagingPanelModel
     @ObservedObject var localization = LocalizationController.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(localization.t(.addWhatsAppAccount))
+        VStack(alignment: .leading, spacing: 14) {
+            Text(localization.t(.connectWhatsApp).replacingOccurrences(of: "+ ", with: ""))
                 .font(.system(size: 16, weight: .semibold))
-            TextField(localization.t(.accountID), text: $model.draftID)
-            TextField(localization.t(.accountLabel), text: $model.draftLabel)
-            TextField(localization.t(.phoneOptional), text: $model.draftPhone)
-            if let image = model.qrImage {
-                Text(localization.t(.scanWhatsAppQR))
-                    .font(.system(size: 12))
+            WizardStepIndicator(current: whatsAppIndex, total: 3)
+            switch model.whatsAppStep {
+            case .setup: setupStep
+            case .link: linkStep
+            case .done: doneStep
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+
+    private var whatsAppIndex: Int {
+        switch model.whatsAppStep {
+        case .setup: return 1
+        case .link: return 2
+        case .done: return 3
+        }
+    }
+
+    private var setupStep: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField(localization.t(.accountName), text: $model.draftLabel)
+            Text(localization.t(.whatsAppLinkMethod))
+                .font(.system(size: 12, weight: .semibold))
+            Picker(localization.t(.whatsAppLinkMethod), selection: $model.whatsAppMethod) {
+                Text(localization.t(.whatsAppQRRecommended)).tag(WhatsAppLinkMethod.qr)
+                Text(localization.t(.whatsAppEightCharCode)).tag(WhatsAppLinkMethod.code)
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            if model.whatsAppMethod == .code {
+                TextField(localization.t(.phoneNumber), text: $model.draftPhone)
+                Text(localization.t(.phoneFormatHint))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                Image(nsImage: image)
-                    .interpolation(.none)
-                    .resizable()
-                    .frame(width: 220, height: 220)
             }
-            if !model.pairingCode.isEmpty {
-                Text("\(localization.t(.pairingCode)): \(model.pairingCode)")
-                    .font(.system(size: 22, weight: .semibold, design: .monospaced))
-            }
+            Text(localization.t(.whatsAppLinkedDevicesNote))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if !model.sheetStatus.isEmpty {
                 Text(model.sheetStatus)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
             }
             HStack {
                 Button(localization.t(.cancel)) { model.closeSheet() }
                 Spacer()
-                Button(localization.t(.messagingPair)) { model.beginWhatsAppPair() }
-                    .disabled(model.sheetBusy || model.draftID.isEmpty)
+                Button(model.whatsAppMethod == .qr ? localization.t(.nextGenerateQR) : localization.t(.nextGetEightCharCode)) {
+                    model.beginWhatsAppPair()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.sheetBusy)
             }
         }
-        .padding(20)
-        .frame(width: 420)
+    }
+
+    private var linkStep: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(localization.t(.whatsAppLinkTitle))
+                .font(.system(size: 14, weight: .semibold))
+            if model.whatsAppMethod == .qr, let image = model.qrImage {
+                HStack {
+                    Spacer()
+                    Image(nsImage: image)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: 240, height: 240)
+                        .padding(16)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    Spacer()
+                }
+            }
+            if model.whatsAppMethod == .code, !model.pairingCode.isEmpty {
+                HStack {
+                    Text(model.pairingCode)
+                        .font(.system(size: 28, weight: .semibold, design: .monospaced))
+                        .textSelection(.enabled)
+                    Spacer()
+                    Button(model.codeCopied ? localization.t(.codeCopied) : localization.t(.copyCode)) {
+                        model.copyPairingCode()
+                    }
+                }
+                .padding(16)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                numbered(1, localization.t(.whatsAppInstrOpen))
+                numbered(2, localization.t(.whatsAppInstrLinkedDevices))
+                numbered(3, model.whatsAppMethod == .qr ? localization.t(.whatsAppInstrScanQR) : localization.t(.whatsAppInstrEnterCode))
+            }
+            HStack(spacing: 8) {
+                if model.sheetBusy {
+                    ProgressView().controlSize(.small)
+                }
+                Text(model.sheetStatus.isEmpty ? localization.t(.waitingPhoneConfirm) : model.sheetStatus)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            HStack {
+                Button(localization.t(.back)) { model.backWhatsAppSetup() }
+                Spacer()
+                Button(localization.t(.retryRegenerate)) { model.retryWhatsAppPair() }
+                    .disabled(model.sheetBusy && model.qrImage == nil && model.pairingCode.isEmpty)
+            }
+        }
+    }
+
+    private var doneStep: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .font(.system(size: 22))
+                Text(localization.t(.whatsAppConnectedTitle))
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            Text(localization.format(.whatsAppConnectedBody, model.draftLabel))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button(localization.t(.done)) { model.closeSheet() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
     }
 }
 
-struct TelegramLoginSheet: View {
+struct TelegramWizardSheet: View {
     @ObservedObject var model: MessagingPanelModel
     @ObservedObject var localization = LocalizationController.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(localization.t(.addTelegramAccount))
+        VStack(alignment: .leading, spacing: 14) {
+            Text(localization.t(.connectTelegram).replacingOccurrences(of: "+ ", with: ""))
                 .font(.system(size: 16, weight: .semibold))
-            if model.telegramStep == .details {
-                TextField(localization.t(.accountID), text: $model.draftID)
-                TextField(localization.t(.accountLabel), text: $model.draftLabel)
-                TextField(localization.t(.telegramAPIID), text: $model.draftAPIID)
-                SecureField(localization.t(.telegramAPIHash), text: $model.draftAPIHash)
-                TextField(localization.t(.phoneNumber), text: $model.draftPhone)
+            WizardStepIndicator(current: telegramIndex, total: 4)
+            switch model.telegramStep {
+            case .details: detailsStep
+            case .otp: otpStep
+            case .password: passwordStep
+            case .done: doneStep
             }
-            if model.telegramStep == .otp {
-                TextField(localization.t(.telegramEnterOTP), text: $model.draftOTP)
+        }
+        .padding(20)
+        .frame(width: 540)
+    }
+
+    private var telegramIndex: Int {
+        switch model.telegramStep {
+        case .details: return 1
+        case .otp: return 2
+        case .password: return 3
+        case .done: return 4
+        }
+    }
+
+    private var detailsStep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(localization.t(.telegramSetupTitle))
+                .font(.system(size: 13, weight: .semibold))
+            TextField(localization.t(.accountName), text: $model.draftLabel)
+            TextField(localization.t(.phoneNumber), text: $model.draftPhone)
+            Text(localization.t(.phoneFormatHint))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                numbered(1, localization.t(.telegramAPIStepOpen))
+                Button(localization.t(.openMyTelegram)) {
+                    NSWorkspace.shared.open(URL(string: "https://my.telegram.org")!)
+                }
+                numbered(2, localization.t(.telegramAPIStepSignIn))
+                numbered(3, localization.t(.telegramAPIStepCopy))
             }
-            if model.telegramStep == .password {
-                SecureField(localization.t(.telegramPassword), text: $model.draftPassword)
+            if model.canReuseTelegramAPI {
+                Button(localization.t(.reuseSavedAPI)) { model.reuseSavedTelegramAPI() }
+            }
+            TextField(localization.t(.telegramAPIID), text: $model.draftAPIID)
+            SecureField(localization.t(.telegramAPIHash), text: $model.draftAPIHash)
+            if !model.sheetStatus.isEmpty {
+                Text(model.sheetStatus)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Button(localization.t(.cancel)) { model.closeSheet() }
+                Spacer()
+                Button(localization.t(.sendVerificationCode)) { model.sendTelegramCode() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.sheetBusy)
+            }
+        }
+    }
+
+    private var otpStep: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(localization.t(.telegramOTPInstruction))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField(localization.t(.telegramEnterOTP), text: $model.draftOTP)
+            if model.sheetBusy {
+                ProgressView().controlSize(.small)
             }
             if !model.sheetStatus.isEmpty {
                 Text(model.sheetStatus)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+            }
+            HStack {
+                Button(localization.t(.back)) { model.backTelegramDetails() }
+                Spacer()
+                Button(localization.t(.verifyCode)) { model.verifyTelegramOTP() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.sheetBusy || model.draftOTP.isEmpty)
+            }
+        }
+    }
+
+    private var passwordStep: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(localization.t(.telegramPasswordInstruction))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            if !model.telegramPasswordHint.isEmpty {
+                Text(localization.format(.telegramPasswordHint, model.telegramPasswordHint))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            SecureField(localization.t(.telegramPassword), text: $model.draftPassword)
+            if model.sheetBusy {
+                ProgressView().controlSize(.small)
+            }
+            if !model.sheetStatus.isEmpty {
+                Text(model.sheetStatus)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
             HStack {
                 Button(localization.t(.cancel)) { model.closeSheet() }
                 Spacer()
-                switch model.telegramStep {
-                case .details:
-                    Button(localization.t(.telegramSendCode)) { model.sendTelegramCode() }
-                        .disabled(model.sheetBusy || model.draftID.isEmpty || model.draftAPIID.isEmpty || model.draftAPIHash.isEmpty || model.draftPhone.isEmpty)
-                case .otp:
-                    Button(localization.t(.confirmCode)) { model.verifyTelegramOTP() }
-                        .disabled(model.sheetBusy || model.draftOTP.isEmpty)
-                case .password:
-                    Button(localization.t(.confirm)) { model.submitTelegramPassword() }
-                        .disabled(model.sheetBusy || model.draftPassword.isEmpty)
-                case .done:
-                    Button(localization.t(.ok)) { model.closeSheet() }
+                Button(localization.t(.verifyPassword)) { model.submitTelegramPassword() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.sheetBusy || model.draftPassword.isEmpty)
+            }
+        }
+    }
+
+    private var doneStep: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .font(.system(size: 22))
+                Text(localization.t(.telegramConnectedTitle))
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            Text(localization.format(.telegramConnectedBody, model.draftLabel))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button(localization.t(.done)) { model.closeSheet() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+}
+
+private struct WizardStepIndicator: View {
+    var current: Int
+    var total: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(1...total, id: \.self) { step in
+                Text("\(step)")
+                    .font(.system(size: 12, weight: step == current ? .semibold : .regular))
+                    .foregroundStyle(step == current ? Color.primary : Color.secondary)
+                if step < total {
+                    Text("·")
+                        .foregroundStyle(.secondary)
                 }
             }
         }
-        .padding(20)
-        .frame(width: 420)
+    }
+}
+
+private func numbered(_ index: Int, _ text: String) -> some View {
+    HStack(alignment: .top, spacing: 8) {
+        Text("\(index).")
+            .font(.system(size: 12, weight: .semibold))
+            .frame(width: 16, alignment: .trailing)
+        Text(text)
+            .font(.system(size: 12))
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

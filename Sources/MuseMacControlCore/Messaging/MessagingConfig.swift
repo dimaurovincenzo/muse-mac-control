@@ -223,9 +223,89 @@ public enum MessagingStoreFiles {
         try? backend.delete(telegramAPIHashKey(accountID))
     }
 
+    public static func anyTelegramCredentials(excluding accountID: String? = nil) -> (id: String, hash: String)? {
+        for account in loadConfig().accounts where account.platform == .telegram {
+            if account.id == accountID { continue }
+            if let creds = telegramCredentials(accountID: account.id) { return creds }
+        }
+        return nil
+    }
+
     private static func writePrivate(_ data: Data, to url: URL) throws {
         try data.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+}
+
+public enum MessagingAccountIDs {
+    public static func prefix(for platform: MessagingPlatform) -> String {
+        platform == .whatsapp ? "wa" : "tg"
+    }
+
+    public static func defaultLabel(
+        platform: MessagingPlatform,
+        existing: [MessagingAccount],
+        platformName: String
+    ) -> String {
+        let count = existing.filter { $0.platform == platform }.count
+        return count == 0 ? platformName : "\(platformName) \(count + 1)"
+    }
+
+    public static func makeID(
+        platform: MessagingPlatform,
+        label: String,
+        existingIDs: some Sequence<String>
+    ) -> String {
+        let taken = Set(existingIDs)
+        let prefix = prefix(for: platform)
+        var body = slug(label)
+        for token in ["whatsapp", "telegram", "wa", "tg"] {
+            if body == token {
+                body = ""
+                break
+            }
+            if body.hasPrefix(token + "-") {
+                body = String(body.dropFirst(token.count + 1))
+                break
+            }
+        }
+        if body.isEmpty || body.allSatisfy(\.isNumber) {
+            var n = 1
+            while taken.contains("\(prefix)-\(n)") { n += 1 }
+            return "\(prefix)-\(n)"
+        }
+        var candidate = clipped("\(prefix)-\(body)")
+        if !taken.contains(candidate) { return candidate }
+        var n = 2
+        while true {
+            let suffix = "-\(n)"
+            candidate = clipped(String("\(prefix)-\(body)".prefix(max(1, 64 - suffix.count))) + suffix)
+            if !taken.contains(candidate) { return candidate }
+            n += 1
+        }
+    }
+
+    public static func slug(_ label: String) -> String {
+        let folded = label.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        var out = ""
+        var dash = false
+        for scalar in folded.lowercased().unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                out.unicodeScalars.append(scalar)
+                dash = false
+            } else if !out.isEmpty, !dash {
+                out.append("-")
+                dash = true
+            }
+        }
+        if out.hasSuffix("-") { out.removeLast() }
+        return out
+    }
+
+    private static func clipped(_ id: String) -> String {
+        var value = String(id.prefix(64))
+        while value.hasSuffix("-") { value.removeLast() }
+        return value
     }
 }
 

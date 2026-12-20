@@ -147,6 +147,25 @@ struct MessagingTests {
         #expect(MessagingSupervisor.shared.snapshots().isEmpty)
     }
 
+    @Test func accountIDSlugGenerationIsUniqueAndValid() throws {
+        #expect(MessagingAccountIDs.makeID(platform: .whatsapp, label: "WhatsApp Personale", existingIDs: []) == "wa-personale")
+        #expect(MessagingAccountIDs.makeID(platform: .whatsapp, label: "WhatsApp", existingIDs: []) == "wa-1")
+        #expect(MessagingAccountIDs.makeID(platform: .whatsapp, label: "WhatsApp", existingIDs: ["wa-1"]) == "wa-2")
+        #expect(MessagingAccountIDs.makeID(platform: .whatsapp, label: "WhatsApp 2", existingIDs: ["wa-1"]) == "wa-2")
+        #expect(MessagingAccountIDs.makeID(platform: .telegram, label: "Telegram", existingIDs: []) == "tg-1")
+        #expect(MessagingAccountIDs.makeID(platform: .telegram, label: "Telegram", existingIDs: ["tg-1"]) == "tg-2")
+        #expect(MessagingAccountIDs.makeID(platform: .whatsapp, label: "WhatsApp Personale", existingIDs: ["wa-personale"]) == "wa-personale-2")
+        #expect(MessagingAccountIDs.defaultLabel(platform: .whatsapp, existing: [], platformName: "WhatsApp") == "WhatsApp")
+        #expect(MessagingAccountIDs.defaultLabel(
+            platform: .whatsapp,
+            existing: [MessagingAccount(id: "wa-1", platform: .whatsapp, label: "WhatsApp")],
+            platformName: "WhatsApp"
+        ) == "WhatsApp 2")
+        for id in ["wa-personale", "wa-1", "wa-2", "tg-1", "wa-personale-2"] {
+            try MessagingStoreFiles.validateAccountID(id)
+        }
+    }
+
     @Test func nativeRuntimeHealthAndWhatsAppPairParsing() throws {
         let env = try MessagingTestEnv()
         defer { env.cleanup() }

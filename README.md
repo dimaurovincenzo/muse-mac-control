@@ -66,8 +66,6 @@ xattr -dr com.apple.quarantine /Applications/MuseMacControl.app
 
 The public build is open-source and **ad-hoc signed**. It is not notarized with a paid Apple Developer ID, so macOS quarantines the download until that attribute is removed. After the first launch, grant Screen Recording and Accessibility in System Settings, then restart the app.
 
-The currently published v0.3.0 asset is replaced by this ad-hoc build.
-
 ### Option B — Build from source
 
 ```bash

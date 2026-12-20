@@ -184,6 +184,51 @@ public enum LocalizationKey: String, Sendable, Equatable, CaseIterable {
     case whatsapp
     case telegram
     case dependenciesMissing
+    case connectWhatsApp
+    case connectTelegram
+    case messagingEmptyBody
+    case accountName
+    case whatsAppLinkMethod
+    case whatsAppQRRecommended
+    case whatsAppEightCharCode
+    case phoneFormatHint
+    case whatsAppLinkedDevicesNote
+    case nextGenerateQR
+    case nextGetEightCharCode
+    case whatsAppLinkTitle
+    case whatsAppInstrOpen
+    case whatsAppInstrLinkedDevices
+    case whatsAppInstrScanQR
+    case whatsAppInstrEnterCode
+    case waitingPhoneConfirm
+    case retryRegenerate
+    case copyCode
+    case codeCopied
+    case whatsAppConnectedTitle
+    case whatsAppConnectedBody
+    case done
+    case telegramSetupTitle
+    case telegramAPIStepOpen
+    case telegramAPIStepSignIn
+    case telegramAPIStepCopy
+    case openMyTelegram
+    case reuseSavedAPI
+    case apiIDInvalid
+    case apiHashInvalid
+    case phoneMustStartPlus
+    case accountNameRequired
+    case sendVerificationCode
+    case telegramOTPInstruction
+    case verifyCode
+    case telegramPasswordInstruction
+    case telegramPasswordHint
+    case verifyPassword
+    case telegramConnectedTitle
+    case telegramConnectedBody
+    case messagingRelink
+    case removeAccountTitle
+    case removeAccountMessage
+    case phoneRequired
 }
 
 public final class AppLocalization: @unchecked Sendable {
@@ -403,9 +448,9 @@ public final class AppLocalization: @unchecked Sendable {
         .messagingDisabledHint: "Messaging is off. No WhatsApp or Telegram listeners run until you turn it on.",
         .messagingKillSwitchNotice: "Kill Switch is on. Messaging listeners stay stopped until you resume.",
         .runtimeHealth: "Native engines",
-        .installDependenciesHint: "WhatsApp uses the bundled muse-wa-bridge helper. Telegram runs in-process with TDLib. Media uses PDFKit and AVFoundation.",
-        .whatsappRuntime: "WhatsApp bridge",
-        .telegramRuntime: "Telegram TDLib",
+        .installDependenciesHint: "WhatsApp, Telegram, and media stay on this Mac. Green means that engine is ready.",
+        .whatsappRuntime: "WhatsApp",
+        .telegramRuntime: "Telegram",
         .mediaEngine: "Media AI",
         .installed: "Installed",
         .notInstalled: "Not installed",
@@ -414,7 +459,7 @@ public final class AppLocalization: @unchecked Sendable {
         .addTelegramAccount: "Add Telegram",
         .messagingStart: "Start",
         .messagingStop: "Stop",
-        .messagingPair: "Pair / Re-authenticate",
+        .messagingPair: "Re-link",
         .messagingRemove: "Remove",
         .workerRunning: "Running",
         .workerStarting: "Starting",
@@ -422,16 +467,16 @@ public final class AppLocalization: @unchecked Sendable {
         .workerStopped: "Stopped",
         .workerError: "Error",
         .accountID: "Account ID",
-        .accountLabel: "Display label",
+        .accountLabel: "Account name",
         .phoneNumber: "Phone number",
-        .phoneOptional: "Phone number (optional, 8-character pairing code)",
+        .phoneOptional: "Phone number",
         .telegramAPIID: "API ID",
         .telegramAPIHash: "API Hash",
         .pairingCode: "Pairing code",
-        .scanWhatsAppQR: "Scan this QR code in WhatsApp → Linked devices.",
-        .telegramSendCode: "Send Code",
-        .telegramEnterOTP: "Enter the Telegram code",
-        .telegramPassword: "Two-factor password",
+        .scanWhatsAppQR: "Scan this QR code with WhatsApp on your phone.",
+        .telegramSendCode: "Send Verification Code",
+        .telegramEnterOTP: "Verification code",
+        .telegramPassword: "Two-step verification password",
         .telegramLoginComplete: "Telegram login complete.",
         .noMessagingAccounts: "No messaging accounts yet.",
         .messagingActiveAccounts: "Messaging: %d account(s)",
@@ -439,6 +484,51 @@ public final class AppLocalization: @unchecked Sendable {
         .whatsapp: "WhatsApp",
         .telegram: "Telegram",
         .dependenciesMissing: "A native messaging engine is not ready.",
+        .connectWhatsApp: "+ Connect WhatsApp",
+        .connectTelegram: "+ Connect Telegram",
+        .messagingEmptyBody: "Connect WhatsApp or Telegram to read and send messages from this Mac. You only need a name. No technical IDs.",
+        .accountName: "Account name",
+        .whatsAppLinkMethod: "How do you want to link this phone?",
+        .whatsAppQRRecommended: "QR Code (Recommended)",
+        .whatsAppEightCharCode: "8-Character Code",
+        .phoneFormatHint: "Use the international format, for example +39 333 1234567.",
+        .whatsAppLinkedDevicesNote: "This links like WhatsApp Web (Linked Devices). Messages stay on this Mac.",
+        .nextGenerateQR: "Next: Generate QR",
+        .nextGetEightCharCode: "Next: Get 8-Character Code",
+        .whatsAppLinkTitle: "Link your phone",
+        .whatsAppInstrOpen: "Open WhatsApp on your phone.",
+        .whatsAppInstrLinkedDevices: "Go to Settings, then Linked Devices, then Link a Device.",
+        .whatsAppInstrScanQR: "Scan this QR code.",
+        .whatsAppInstrEnterCode: "Tap Link with phone number instead and enter the 8-character code.",
+        .waitingPhoneConfirm: "Waiting for phone confirmation...",
+        .retryRegenerate: "Retry / Regenerate",
+        .copyCode: "Copy",
+        .codeCopied: "Copied",
+        .whatsAppConnectedTitle: "WhatsApp is connected",
+        .whatsAppConnectedBody: "%@ is linked and ready on this Mac.",
+        .done: "Done",
+        .telegramSetupTitle: "Account and Telegram API credentials",
+        .telegramAPIStepOpen: "Click Open my.telegram.org.",
+        .telegramAPIStepSignIn: "Sign in with your Telegram phone number and open API development tools.",
+        .telegramAPIStepCopy: "Copy App api_id (numbers only) and App api_hash (32 hex characters) below. They are stored only in your macOS Keychain.",
+        .openMyTelegram: "Open my.telegram.org",
+        .reuseSavedAPI: "Reuse saved API credentials",
+        .apiIDInvalid: "API ID must be numbers only.",
+        .apiHashInvalid: "API Hash must be 32 hexadecimal characters.",
+        .phoneMustStartPlus: "Phone number must start with + and the country code.",
+        .accountNameRequired: "Enter an account name.",
+        .sendVerificationCode: "Send Verification Code",
+        .telegramOTPInstruction: "Enter the code sent to your Telegram app from the official Telegram chat.",
+        .verifyCode: "Verify Code",
+        .telegramPasswordInstruction: "This account has two-step verification. Enter the password.",
+        .telegramPasswordHint: "Hint: %@",
+        .verifyPassword: "Verify Password",
+        .telegramConnectedTitle: "Telegram is connected",
+        .telegramConnectedBody: "%@ is linked and ready on this Mac.",
+        .messagingRelink: "Re-link",
+        .removeAccountTitle: "Remove this account?",
+        .removeAccountMessage: "%@ will be removed from this Mac. You can connect it again later.",
+        .phoneRequired: "Enter the phone number for this WhatsApp account.",
     ]
 
     private static let italian: [LocalizationKey: String] = [
@@ -571,9 +661,9 @@ public final class AppLocalization: @unchecked Sendable {
         .messagingDisabledHint: "I messaggi sono disattivati. Nessun listener WhatsApp o Telegram parte finché non li attivi.",
         .messagingKillSwitchNotice: "Il blocco di emergenza è attivo. I listener dei messaggi restano fermi finché non riprendi.",
         .runtimeHealth: "Motori nativi",
-        .installDependenciesHint: "WhatsApp usa l'helper muse-wa-bridge incluso nell'app. Telegram gira in-process con TDLib. I media usano PDFKit e AVFoundation.",
-        .whatsappRuntime: "Bridge WhatsApp",
-        .telegramRuntime: "Telegram TDLib",
+        .installDependenciesHint: "WhatsApp, Telegram e i media restano su questo Mac. Il verde indica che il motore è pronto.",
+        .whatsappRuntime: "WhatsApp",
+        .telegramRuntime: "Telegram",
         .mediaEngine: "Media AI",
         .installed: "Installato",
         .notInstalled: "Non installato",
@@ -582,7 +672,7 @@ public final class AppLocalization: @unchecked Sendable {
         .addTelegramAccount: "Aggiungi Telegram",
         .messagingStart: "Avvia",
         .messagingStop: "Ferma",
-        .messagingPair: "Associa / Riautentica",
+        .messagingPair: "Ricollega",
         .messagingRemove: "Rimuovi",
         .workerRunning: "In esecuzione",
         .workerStarting: "Avvio",
@@ -590,16 +680,16 @@ public final class AppLocalization: @unchecked Sendable {
         .workerStopped: "Fermo",
         .workerError: "Errore",
         .accountID: "ID account",
-        .accountLabel: "Etichetta",
+        .accountLabel: "Nome account",
         .phoneNumber: "Numero di telefono",
-        .phoneOptional: "Numero di telefono (facoltativo, codice di 8 caratteri)",
+        .phoneOptional: "Numero di telefono",
         .telegramAPIID: "API ID",
         .telegramAPIHash: "API Hash",
         .pairingCode: "Codice di associazione",
-        .scanWhatsAppQR: "Scansiona questo codice QR in WhatsApp → Dispositivi collegati.",
-        .telegramSendCode: "Invia codice",
-        .telegramEnterOTP: "Inserisci il codice Telegram",
-        .telegramPassword: "Password a due fattori",
+        .scanWhatsAppQR: "Scansiona questo codice QR con WhatsApp sul telefono.",
+        .telegramSendCode: "Invia codice di verifica",
+        .telegramEnterOTP: "Codice di verifica",
+        .telegramPassword: "Password di verifica in due passaggi",
         .telegramLoginComplete: "Accesso Telegram completato.",
         .noMessagingAccounts: "Nessun account di messaggistica.",
         .messagingActiveAccounts: "Messaggi: %d account",
@@ -607,6 +697,51 @@ public final class AppLocalization: @unchecked Sendable {
         .whatsapp: "WhatsApp",
         .telegram: "Telegram",
         .dependenciesMissing: "Un motore di messaggistica nativo non è pronto.",
+        .connectWhatsApp: "+ Collega WhatsApp",
+        .connectTelegram: "+ Collega Telegram",
+        .messagingEmptyBody: "Collega WhatsApp o Telegram per leggere e inviare messaggi da questo Mac. Serve solo un nome, nessun ID tecnico.",
+        .accountName: "Nome account",
+        .whatsAppLinkMethod: "Come vuoi collegare questo telefono?",
+        .whatsAppQRRecommended: "Codice QR (consigliato)",
+        .whatsAppEightCharCode: "Codice di 8 caratteri",
+        .phoneFormatHint: "Usa il formato internazionale, ad esempio +39 333 1234567.",
+        .whatsAppLinkedDevicesNote: "Il collegamento funziona come WhatsApp Web (Dispositivi collegati). I messaggi restano su questo Mac.",
+        .nextGenerateQR: "Avanti: genera QR",
+        .nextGetEightCharCode: "Avanti: ottieni codice di 8 caratteri",
+        .whatsAppLinkTitle: "Collega il telefono",
+        .whatsAppInstrOpen: "Apri WhatsApp sul telefono.",
+        .whatsAppInstrLinkedDevices: "Vai su Impostazioni → Dispositivi collegati → Collega un dispositivo.",
+        .whatsAppInstrScanQR: "Scansiona questo codice QR.",
+        .whatsAppInstrEnterCode: "Tocca “Collega con numero di telefono” e inserisci il codice di 8 caratteri.",
+        .waitingPhoneConfirm: "In attesa della conferma sul telefono…",
+        .retryRegenerate: "Riprova / Rigenera",
+        .copyCode: "Copia",
+        .codeCopied: "Copiato",
+        .whatsAppConnectedTitle: "WhatsApp è collegato",
+        .whatsAppConnectedBody: "%@ è collegato e pronto su questo Mac.",
+        .done: "Fine",
+        .telegramSetupTitle: "Account e credenziali API di Telegram",
+        .telegramAPIStepOpen: "Fai clic su Apri my.telegram.org.",
+        .telegramAPIStepSignIn: "Accedi con il numero Telegram e apri API development tools.",
+        .telegramAPIStepCopy: "Copia App api_id (solo numeri) e App api_hash (32 caratteri esadecimali) qui sotto. Restano solo nel Portachiavi di macOS.",
+        .openMyTelegram: "Apri my.telegram.org",
+        .reuseSavedAPI: "Riusa le credenziali API salvate",
+        .apiIDInvalid: "L'API ID deve contenere solo numeri.",
+        .apiHashInvalid: "L'API Hash deve essere di 32 caratteri esadecimali.",
+        .phoneMustStartPlus: "Il numero deve iniziare con + e il prefisso internazionale.",
+        .accountNameRequired: "Inserisci un nome account.",
+        .sendVerificationCode: "Invia codice di verifica",
+        .telegramOTPInstruction: "Inserisci il codice inviato all'app Telegram dalla chat ufficiale di Telegram.",
+        .verifyCode: "Verifica codice",
+        .telegramPasswordInstruction: "Questo account ha la verifica in due passaggi. Inserisci la password.",
+        .telegramPasswordHint: "Suggerimento: %@",
+        .verifyPassword: "Verifica password",
+        .telegramConnectedTitle: "Telegram è collegato",
+        .telegramConnectedBody: "%@ è collegato e pronto su questo Mac.",
+        .messagingRelink: "Ricollega",
+        .removeAccountTitle: "Rimuovere questo account?",
+        .removeAccountMessage: "“%@” verrà rimosso da questo Mac. Potrai collegarlo di nuovo in seguito.",
+        .phoneRequired: "Inserisci il numero di telefono di questo account WhatsApp.",
     ]
 }
 
