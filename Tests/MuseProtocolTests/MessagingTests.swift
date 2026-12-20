@@ -218,7 +218,7 @@ struct MessagingTests {
         #expect(offset == ogg.count)
     }
 
-    @Test func mediaAIValidatesPipelinesAndTracksJobs() throws {
+    @Test func mediaAIValidatesPipelinesAndTracksJobs() async throws {
         let env = try MessagingTestEnv()
         defer { env.cleanup() }
 
@@ -264,7 +264,7 @@ struct MessagingTests {
         var job = try MessagingMediaAI.shared.jobStatus(jobID)
         let deadline = Date().addingTimeInterval(10)
         while job.status == "running", Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.05)
+            try await Task.sleep(for: .milliseconds(50))
             job = try MessagingMediaAI.shared.jobStatus(jobID)
         }
         #expect(job.status == "done")
