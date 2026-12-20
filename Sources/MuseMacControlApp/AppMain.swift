@@ -167,7 +167,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = MenuBarController(supervisor: runtime.supervisor, store: runtime.store, cache: runtime.cache)
         menu.openControlPanelHandler = { [weak self] in self?.openDashboard() }
         menu.openOnboardingHandler = { [weak self] in self?.openOnboarding() }
+        menu.openUpdateHandler = { [weak self] in self?.openUpdates() }
         self.menu = menu
+        OTAUpdater.shared.startBackgroundChecks()
         installProcessShutdown(gate: shutdownGate) {
             await runtime.shutdown()
         }
@@ -223,6 +225,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dashboard = DashboardWindowController(model: model)
         }
         dashboard?.present()
+    }
+
+    private func openUpdates() {
+        openDashboard()
+        dashboard?.presentUpdates()
     }
 
     private func finishOnboarding() {

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import MuseMacControlCore
 import MuseMacControlPlatform
@@ -11,8 +12,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let cache: StatusCache
     private var latest = ConnectionStatus(state: .disconnected)
     private var languageObserver: NSObjectProtocol?
+    private var updateObserver: AnyCancellable?
     var openControlPanelHandler: (@MainActor () -> Void)?
     var openOnboardingHandler: (@MainActor () -> Void)?
+    var openUpdateHandler: (@MainActor () -> Void)?
 
     init(supervisor: ConnectionSupervisor, store: CredentialStore, cache: StatusCache) {
         self.supervisor = supervisor
@@ -39,6 +42,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 guard let self else { return }
                 self.apply(self.latest)
                 if let menu = self.statusItem.menu { self.rebuild(menu) }
+            }
+        }
+        updateObserver = OTAUpdater.shared.objectWillChange.sink { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let menu = self.statusItem.menu else { return }
+                self.rebuild(menu)
             }
         }
     }
@@ -122,6 +131,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(item(loc.string(.openControlPanel), action: #selector(openControlPanel)))
         menu.addItem(item(loc.string(.openSetupMenu), action: #selector(openOnboarding)))
+        menu.addItem(item(updateMenuTitle(), action: #selector(checkForUpdates)))
         menu.addItem(languageMenu())
         menu.addItem(.separator())
         let quit = item(loc.string(.quit), action: #selector(quit))
@@ -254,6 +264,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func openControlPanel() { openControlPanelHandler?() }
     @objc private func openOnboarding() { openOnboardingHandler?() }
+
+    @objc private func checkForUpdates() {
+        openUpdateHandler?()
+    }
+
+    private func updateMenuTitle() -> String {
+        let loc = AppLocalization.shared
+        if case .available(let release) = OTAUpdater.shared.state {
+            return loc.format(.updateAvailableMenu, release.version.description)
+        }
+        return loc.string(.checkForUpdates)
+    }
 
     @objc private func quit() {
         NSApp.terminate(nil)

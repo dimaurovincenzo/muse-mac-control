@@ -244,6 +244,29 @@ public enum LocalizationKey: String, Sendable, Equatable, CaseIterable {
     case museRoutingBadgeAccount
     case museRoutingBadgeContact
     case museRoutingChange
+    case checkForUpdates
+    case updateAvailableMenu
+    case updates
+    case currentVersion
+    case lastChecked
+    case neverChecked
+    case autoCheckUpdates
+    case updateAvailableBanner
+    case viewDetails
+    case updateAction
+    case updateAndRestart
+    case openOnGitHub
+    case newVersion
+    case installedVersion
+    case releaseNotes
+    case downloadingUpdate
+    case verifyingUpdate
+    case installingUpdate
+    case updateUpToDate
+    case checkingForUpdates
+    case adHocPermissionNote
+    case updateProgress
+    case updateLater
 }
 
 public final class AppLocalization: @unchecked Sendable {
@@ -559,6 +582,29 @@ public final class AppLocalization: @unchecked Sendable {
         .museRoutingBadgeAccount: "Sub-chat: %@",
         .museRoutingBadgeContact: "Per-contact sub-chat",
         .museRoutingChange: "Route in Muse",
+        .checkForUpdates: "Check for Updates…",
+        .updateAvailableMenu: "Update Available (v%@)…",
+        .updates: "Updates",
+        .currentVersion: "Current version",
+        .lastChecked: "Last check",
+        .neverChecked: "Never",
+        .autoCheckUpdates: "Check automatically",
+        .updateAvailableBanner: "Update available: v%@",
+        .viewDetails: "View Details",
+        .updateAction: "Update",
+        .updateAndRestart: "Update and Restart",
+        .openOnGitHub: "Open on GitHub",
+        .newVersion: "New version",
+        .installedVersion: "Installed version",
+        .releaseNotes: "Release notes",
+        .downloadingUpdate: "Downloading update…",
+        .verifyingUpdate: "Verifying update…",
+        .installingUpdate: "Installing update…",
+        .updateUpToDate: "MuseMacControl is up to date.",
+        .checkingForUpdates: "Checking for updates…",
+        .adHocPermissionNote: "Ad-hoc signed public builds may ask macOS to re-confirm Screen Recording and Accessibility after updating.",
+        .updateProgress: "Progress",
+        .updateLater: "Later",
     ]
 
     private static let italian: [LocalizationKey: String] = [
@@ -787,6 +833,29 @@ public final class AppLocalization: @unchecked Sendable {
         .museRoutingBadgeAccount: "Sotto-chat: %@",
         .museRoutingBadgeContact: "Sotto-chat per contatto",
         .museRoutingChange: "Invia a Muse",
+        .checkForUpdates: "Controlla aggiornamenti…",
+        .updateAvailableMenu: "Aggiornamento disponibile (v%@)…",
+        .updates: "Aggiornamenti",
+        .currentVersion: "Versione attuale",
+        .lastChecked: "Ultimo controllo",
+        .neverChecked: "Mai",
+        .autoCheckUpdates: "Controlla automaticamente",
+        .updateAvailableBanner: "Aggiornamento disponibile: v%@",
+        .viewDetails: "Vedi dettagli",
+        .updateAction: "Aggiorna",
+        .updateAndRestart: "Aggiorna e riavvia",
+        .openOnGitHub: "Apri su GitHub",
+        .newVersion: "Nuova versione",
+        .installedVersion: "Versione installata",
+        .releaseNotes: "Note di rilascio",
+        .downloadingUpdate: "Download dell'aggiornamento…",
+        .verifyingUpdate: "Verifica dell'aggiornamento…",
+        .installingUpdate: "Installazione dell'aggiornamento…",
+        .updateUpToDate: "MuseMacControl è aggiornato.",
+        .checkingForUpdates: "Controllo aggiornamenti…",
+        .adHocPermissionNote: "Le build pubbliche con firma ad-hoc possono chiedere a macOS di riconfermare Registrazione schermo e Accessibilità dopo l'aggiornamento.",
+        .updateProgress: "Avanzamento",
+        .updateLater: "Più tardi",
     ]
 }
 

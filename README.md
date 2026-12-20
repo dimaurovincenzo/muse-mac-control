@@ -25,6 +25,7 @@
 - **Optional Messaging module.** WhatsApp and Telegram stay off until you enable them in the Control Panel.
 - **Kill switch.** The menu item **Kill Switch**, the control-panel toggle, and **Pause** share one gate (`UserDefaults` key `killSwitchActive`). While it is on, every command returns `kill_switch_active: remote control is disabled`, the link disconnects, and open PTY sessions close.
 - **Native UI.** Four-step onboarding, a control panel, and a menu-bar agent, with live English / Italian localization.
+- **Built-in OTA updates.** The app checks GitHub Releases, verifies the zip SHA-256, and can install a newer `MuseMacControl.app` after you confirm.
 - **Local secrets stay local.** Device tokens live in the Keychain. Logs and `--status` print `present` or `absent` only.
 
 A paired Muse is a trusted operator of this Mac. Commands run as the signed-in user. The app is not sandboxed.
@@ -65,6 +66,8 @@ xattr -dr com.apple.quarantine /Applications/MuseMacControl.app
 ```
 
 The public build is open-source and **ad-hoc signed**. It is not notarized with a paid Apple Developer ID, so macOS quarantines the download until that attribute is removed. After the first launch, grant Screen Recording and Accessibility in System Settings, then restart the app.
+
+Later versions can update in place from the menu item **Check for Updates…** or the Control Panel. The updater downloads the GitHub Release zip, refuses the install unless the SHA-256 matches, and replaces the app after you choose **Update and Restart**.
 
 ### Option B — Build from source
 

@@ -630,16 +630,34 @@ struct ControlPanelView: View {
     @ObservedObject var dashboard: DashboardModel
     @StateObject private var messaging = MessagingPanelModel()
     @ObservedObject var localization = LocalizationController.shared
+    @ObservedObject var updater = OTAUpdater.shared
 
     var body: some View {
-        TabView {
-            DashboardView(model: dashboard)
-                .tabItem { Label(localization.t(.overview), systemImage: "gauge") }
-            MessagingPanelView(model: messaging)
-                .tabItem { Label(localization.t(.messaging), systemImage: "message") }
+        VStack(spacing: 0) {
+            if case .available(let release) = updater.state {
+                HStack(spacing: 10) {
+                    Text(localization.format(.updateAvailableBanner, release.version.description))
+                        .font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                    Button(localization.t(.viewDetails)) { dashboard.showUpdateSheet = true }
+                    Button(localization.t(.updateAction)) { dashboard.showUpdateSheet = true }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color.accentColor.opacity(0.10))
+            }
+            TabView {
+                DashboardView(model: dashboard)
+                    .tabItem { Label(localization.t(.overview), systemImage: "gauge") }
+                MessagingPanelView(model: messaging)
+                    .tabItem { Label(localization.t(.messaging), systemImage: "message") }
+            }
         }
         .onAppear { messaging.start() }
         .onDisappear { messaging.stopTimers() }
+        .sheet(isPresented: $dashboard.showUpdateSheet) {
+            OTAUpdateSheet(isPresented: $dashboard.showUpdateSheet)
+        }
     }
 }
 

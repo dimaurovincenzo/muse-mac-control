@@ -20,6 +20,7 @@ struct DashboardContent: Equatable {
 
 @MainActor
 final class DashboardModel: ObservableObject {
+    @Published var showUpdateSheet = false
     @Published private(set) var content: DashboardContent
     private let live: LiveDashboard?
     private var timer: Timer?
@@ -208,6 +209,7 @@ private struct LiveDashboard {
 struct DashboardView: View {
     @ObservedObject var model: DashboardModel
     @ObservedObject var localization = LocalizationController.shared
+    @ObservedObject var updater = OTAUpdater.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -216,6 +218,7 @@ struct DashboardView: View {
             telemetry
             permissions
             actions
+            updatesCard
             activity
         }
         .padding(20)
@@ -223,6 +226,49 @@ struct DashboardView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onReceive(NotificationCenter.default.publisher(for: AppLocalization.didChangeNotification)) { _ in
             model.refresh()
+        }
+    }
+
+    private var updatesCard: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(localization.t(.updates))
+                    .font(.system(size: 13, weight: .semibold))
+                Text("\(localization.t(.currentVersion)): v\(OTAUpdater.currentAppVersion().description)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                Text("\(localization.t(.lastChecked)): \(lastCheckText)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Toggle(localization.t(.autoCheckUpdates), isOn: $updater.autoCheckEnabled)
+                .toggleStyle(.switch)
+            Button(localization.t(.checkForUpdates)) {
+                Task {
+                    await updater.checkForUpdates(userInitiated: true)
+                    model.showUpdateSheet = true
+                }
+            }
+            .disabled(updaterBusy)
+        }
+        .padding(12)
+        .background(cardBackground)
+    }
+
+    private var lastCheckText: String {
+        guard let date = updater.lastCheckedAt else { return localization.t(.neverChecked) }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: localization.resolved == .italian ? "it_IT" : "en_US")
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+
+    private var updaterBusy: Bool {
+        switch updater.state {
+        case .checking, .downloading, .verifying, .installing: return true
+        default: return false
         }
     }
 
@@ -410,5 +456,145 @@ final class DashboardWindowController: NSWindowController {
         if window?.isVisible != true { window?.center() }
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func presentUpdates() {
+        present()
+        Task { @MainActor in
+            await OTAUpdater.shared.checkForUpdates(userInitiated: true)
+            model.showUpdateSheet = true
+        }
+    }
+}
+
+struct OTAUpdateSheet: View {
+    @Binding var isPresented: Bool
+    @ObservedObject var updater = OTAUpdater.shared
+    @ObservedObject var localization = LocalizationController.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(localization.t(.updates))
+                .font(.system(size: 18, weight: .semibold))
+            versionRow
+            notes
+            statusLine
+            if showsProgress {
+                ProgressView(value: progressValue)
+                Text(localization.t(.updateProgress))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            Text(localization.t(.adHocPermissionNote))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(localization.t(.openOnGitHub)) { openGitHub() }
+                    .disabled(release == nil)
+                Spacer()
+                Button(localization.t(.updateLater)) { isPresented = false }
+                    .disabled(installing)
+                Button(localization.t(.updateAndRestart)) {
+                    guard let release else { return }
+                    Task { await updater.downloadAndInstall(release) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(release == nil || installing)
+            }
+        }
+        .padding(20)
+        .frame(width: 520, height: 460)
+    }
+
+    private var release: OTAReleaseInfo? {
+        switch updater.state {
+        case .available(let info), .downloading(let info, _), .verifying(let info), .installing(let info):
+            return info
+        default:
+            return nil
+        }
+    }
+
+    private var versionRow: some View {
+        HStack(spacing: 24) {
+            labeled(localization.t(.installedVersion), "v\(OTAUpdater.currentAppVersion().description)")
+            labeled(localization.t(.newVersion), release.map { "v\($0.version.description)" } ?? "—")
+            Spacer()
+        }
+    }
+
+    private func labeled(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 16, weight: .semibold))
+        }
+    }
+
+    private var notes: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(localization.t(.releaseNotes))
+                .font(.system(size: 12, weight: .semibold))
+            ScrollView {
+                Text(release?.releaseNotes.isEmpty == false ? (release?.releaseNotes ?? "") : statusText)
+                    .font(.system(size: 12))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(8)
+            .background(cardBackground)
+        }
+    }
+
+    private var statusLine: some View {
+        Text(statusText)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+    }
+
+    private var statusText: String {
+        switch updater.state {
+        case .checking: return localization.t(.checkingForUpdates)
+        case .upToDate: return localization.t(.updateUpToDate)
+        case .available(let info): return localization.format(.updateAvailableBanner, info.version.description)
+        case .downloading: return localization.t(.downloadingUpdate)
+        case .verifying: return localization.t(.verifyingUpdate)
+        case .installing: return localization.t(.installingUpdate)
+        case .failed(let message): return message
+        case .idle: return localization.t(.checkForUpdates)
+        }
+    }
+
+    private var showsProgress: Bool {
+        switch updater.state {
+        case .downloading, .verifying, .installing: return true
+        default: return false
+        }
+    }
+
+    private var progressValue: Double {
+        switch updater.state {
+        case .downloading(_, let progress): return progress
+        case .verifying: return 1
+        case .installing: return 1
+        default: return 0
+        }
+    }
+
+    private var installing: Bool {
+        switch updater.state {
+        case .downloading, .verifying, .installing: return true
+        default: return false
+        }
+    }
+
+    private func openGitHub() {
+        let url = release?.htmlURL ?? URL(string: "https://github.com/dimaurovincenzo/muse-mac-control/releases/latest")
+        guard let url else { return }
+        NSWorkspace.shared.open(url)
     }
 }
