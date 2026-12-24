@@ -134,10 +134,9 @@ struct CredentialTests {
         api.holdNext = true
         let refreshing = Task { await refresher.refreshNow() }
         await api.waitUntilHeld()
-        async let overlapped = refresher.refreshNow()
-        api.release()
+        let overlapped = await refresher.joinHeldRefresh(api)
         #expect(await refreshing.value)
-        #expect(await overlapped)
+        #expect(overlapped)
         #expect(api.refreshCount == 2)
         let text = logs.text()
         #expect(text.contains("device token rotated"))
@@ -237,6 +236,15 @@ struct CredentialTests {
         )
         await supervisor.connect()
         #expect(cache.current().state == .missingCredentials)
+    }
+}
+
+private extension TokenRefresher {
+    // Release the fake API on the refresher's actor. The first call cannot
+    // finish on this actor until the second call has registered its waiter.
+    func joinHeldRefresh(_ api: FakeDeviceAPI) async -> Bool {
+        api.release()
+        return await refreshNow()
     }
 }
 
