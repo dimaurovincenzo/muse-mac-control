@@ -32,7 +32,7 @@ enum DeviceGuide {
     ## Limits
 
     - `/link-control` results are capped at 256 KiB.
-    - Kill switch: toggle from the menu bar (**Kill Switch** / **Pause**) or the Control Panel. There is no global hotkey. While it is on, every command returns `kill_switch_active`.
+    - Pause remote control with **Kill Switch** in the menu bar or the Control Panel. There is no global hotkey. While it is on, every command returns `kill_switch_active`.
     - `file.read` and `file.write` need absolute paths. `system.run` and terminals run as the current user.
     """
 

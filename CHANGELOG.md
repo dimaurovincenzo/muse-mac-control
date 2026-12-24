@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-25
+
+### Fixed
+
+- The Messaging list scrolls within the window, even with many accounts or long names. Pairing controls stay visible in compact windows.
+- Cancelling a re-link keeps the saved account settings. Retry can restart a failed listener. Sub-chat names are saved after editing.
+- Back lets you correct the sign-in address. Failed connection checks are distinguished from an empty list of virtual machines.
+- The panel and menu reflect changes to saved credentials. Update checks show progress and offer a retry after failure.
+
+### Changed
+
+- The Control Panel groups metrics and uses a single Kill Switch. Signing out of Muse requires confirmation and is separate from quitting the app.
+- Forwarding incoming messages to Muse is opt-in for accounts added in the Control Panel. Existing preferences are preserved.
+
 ## [0.4.1] - 2026-12-24
 
 ### Fixed

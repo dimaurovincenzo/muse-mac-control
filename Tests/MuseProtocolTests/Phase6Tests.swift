@@ -96,6 +96,19 @@ struct Phase6Tests {
         #expect(blocked.activity.snapshot().contains { $0.message.contains("phase killSwitchActive") })
     }
 
+    @Test func credentialsRefreshIdleStateWithoutConnecting() async throws {
+        let store = CredentialStore(backend: InMemoryCredentialBackend())
+        let supervisor = ConnectionSupervisor(store: store, api: FixedVMAPI(vms: []), logger: RedactingLogger(sink: CaptureLog()))
+        await supervisor.credentialsDidChange()
+        #expect(await supervisor.status().state == .missingCredentials)
+        try store.save(StoredCredentials(accessToken: UUID().uuidString, refreshToken: UUID().uuidString, deviceID: "demo"))
+        await supervisor.credentialsDidChange()
+        #expect(await supervisor.status().state == .disconnected)
+        try store.clear()
+        await supervisor.credentialsDidChange()
+        #expect(await supervisor.status().state == .missingCredentials)
+    }
+
     @Test func disconnectCancelsAnInFlightConnect() async {
         let store = CredentialStore(backend: InMemoryCredentialBackend())
         try? store.save(StoredCredentials(

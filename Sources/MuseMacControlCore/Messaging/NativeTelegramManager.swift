@@ -118,8 +118,13 @@ public final class NativeTelegramManager: @unchecked Sendable {
     }
 
     @discardableResult
-    public func startLogin(accountID: String, phoneNumber: String) async throws -> NativeTelegramLoginState {
-        try ensureSession(accountID: accountID, phoneNumber: phoneNumber, loginOnly: true)
+    public func startLogin(
+        accountID: String,
+        phoneNumber: String,
+        credentials: (id: String, hash: String)? = nil
+    ) async throws -> NativeTelegramLoginState {
+        try Task.checkCancellation()
+        try ensureSession(accountID: accountID, phoneNumber: phoneNumber, loginOnly: true, credentials: credentials)
         let session = try requireSession(accountID)
         let current = try await session.waitUntilLoginProgress(timeout: 45)
         if case .ready = current { return current }
@@ -346,9 +351,12 @@ public final class NativeTelegramManager: @unchecked Sendable {
         return .messageTopicForum(MessageTopicForum(forumTopicId: threadID))
     }
 
-    private func ensureSession(accountID: String, phoneNumber: String?, loginOnly: Bool) throws {
+    private func ensureSession(
+        accountID: String, phoneNumber: String?, loginOnly: Bool,
+        credentials: (id: String, hash: String)? = nil
+    ) throws {
         try MessagingStoreFiles.validateAccountID(accountID)
-        guard let creds = MessagingStoreFiles.telegramCredentials(accountID: accountID) else {
+        guard let creds = credentials ?? MessagingStoreFiles.telegramCredentials(accountID: accountID) else {
             throw NativeTelegramError.missingCredentials
         }
         guard let apiID = Int(creds.id) else {
@@ -396,6 +404,11 @@ public final class NativeTelegramManager: @unchecked Sendable {
         session.client = client
         session.started = true
         lock.lock()
+        if Task.isCancelled {
+            lock.unlock()
+            session.close()
+            throw CancellationError()
+        }
         sessions[accountID] = session
         lock.unlock()
         Task { await session.bootstrap() }

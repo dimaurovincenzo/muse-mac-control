@@ -82,6 +82,16 @@ enum LaunchAgentCommandError: Error, CustomStringConvertible {
     }
 }
 
+func updateLoginItem(_ enabled: Bool) async throws {
+    try await Task.detached(priority: .userInitiated) {
+        if enabled {
+            try installLaunchAgent(dryRun: false)
+        } else {
+            try uninstallLaunchAgent(dryRun: false)
+        }
+    }.value
+}
+
 func installLaunchAgent(dryRun: Bool) throws {
     let label = currentBundleIdentifier()
     let executable = bundledExecutablePath()

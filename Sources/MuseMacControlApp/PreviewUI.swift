@@ -25,7 +25,7 @@ func previewRoot(_ screen: PreviewScreen) -> some View {
     PreviewChrome(title: previewTitle(screen), size: previewPointSize(screen)) {
         switch screen {
         case .dashboard:
-            DashboardView(model: DashboardModel.preview())
+            ControlPanelView(dashboard: DashboardModel.preview())
         default:
             OnboardingView(model: OnboardingModel(preview: screen))
         }

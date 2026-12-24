@@ -128,8 +128,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let kill = item(loc.string(.killSwitch), action: #selector(toggleKillSwitch))
         kill.state = KillSwitch.shared.isActive() ? .on : .off
         menu.addItem(kill)
-        let pauseTitle = KillSwitch.shared.isActive() ? loc.string(.resume) : loc.string(.pause)
-        menu.addItem(item(pauseTitle, action: #selector(toggleKillSwitch)))
         menu.addItem(.separator())
 
         menu.addItem(disabled(loc.string(.permissions)))
@@ -144,8 +142,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         menu.addItem(item(loc.string(.importCredentials), action: #selector(importCredentials)))
-        menu.addItem(item(loc.string(.connect), action: #selector(connect)))
-        menu.addItem(item(loc.string(.disconnect), action: #selector(disconnect)))
+        let connectItem = item(loc.string(status.state == .connected ? .reconnect : .connect), action: #selector(connect))
+        connectItem.isEnabled = !KillSwitch.shared.isActive() && [.connected, .disconnected].contains(status.state)
+        menu.addItem(connectItem)
+        let disconnectItem = item(loc.string(.disconnect), action: #selector(disconnect))
+        disconnectItem.isEnabled = !KillSwitch.shared.isActive() && status.state.canDisconnect
+        menu.addItem(disconnectItem)
         menu.addItem(.separator())
 
         let login = item(loc.string(.launchAtLogin), action: #selector(toggleLaunchAtLogin))
@@ -218,8 +220,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func uptimeText(_ status: ConnectionStatus) -> String {
-        let seconds = Int(status.uptime())
-        return "\(seconds)s"
+        formatUptime(status.uptime())
     }
 
     @objc private func toggleKillSwitch() {
@@ -239,7 +240,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func selectLanguage(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let language = AppLanguage(rawValue: raw) else { return }
-        AppLocalization.shared.setLanguage(language)
         LocalizationController.shared.set(language)
     }
 
@@ -252,12 +252,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         panel.message = loc.string(.chooseJSON)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let store = store
+        let supervisor = supervisor
         Task.detached {
             do {
                 let report = try importAuthState(from: url, into: store)
-                await MainActor.run { self.alert(AppLocalization.shared.string(.credentials), report.description) }
+                await supervisor.credentialsDidChange()
+                await MainActor.run { self.alert(AppLocalization.shared.string(.credentials), localizedImportSummary(report)) }
             } catch {
-                await MainActor.run { self.alert(AppLocalization.shared.string(.importFailed), String(describing: error)) }
+                await MainActor.run { self.alert(AppLocalization.shared.string(.credentials), AppLocalization.shared.string(.importFailed)) }
             }
         }
     }
@@ -265,15 +267,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func toggleLaunchAtLogin() {
         let label = Bundle.main.bundleIdentifier ?? museMacControlBundleID
         let installed = LaunchAgentFiles.isInstalled(directory: launchAgentsDirectory(), label: label)
-        Task.detached {
+        Task {
             do {
-                if installed {
-                    try uninstallLaunchAgent(dryRun: false)
-                } else {
-                    try installLaunchAgent(dryRun: false)
-                }
+                try await updateLoginItem(!installed)
             } catch {
-                await MainActor.run { self.alert(AppLocalization.shared.string(.launchAtLogin), String(describing: error)) }
+                alert(AppLocalization.shared.string(.launchAtLogin), AppLocalization.shared.string(.launchAtLoginFailed))
             }
         }
     }
@@ -283,7 +281,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func openAutomation() { open(SettingsURL.automation) }
 
     @objc private func recheckPermissions() {
-        if let menu = statusItem.menu { menuWillOpen(menu) }
+        let loc = AppLocalization.shared
+        let report = permissionCards(from: currentPermissions())
+            .map { $0.title + " · " + $0.pill }
+            .joined(separator: "\n")
+        alert(loc.string(.permissions), report)
     }
 
     @objc private func openControlPanel() { openControlPanelHandler?() }

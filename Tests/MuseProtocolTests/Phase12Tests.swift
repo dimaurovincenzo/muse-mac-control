@@ -3,6 +3,26 @@ import Testing
 @testable import MuseMacControlCore
 
 struct Phase12Tests {
+    @Test func localizedProgressAndSessionActions() {
+        for language in [ResolvedLanguage.italian, .english] {
+            let catalog = AppLocalization.catalog(for: language)
+            #expect(catalog[.signOut] != catalog[.quit])
+            let format = catalog[.stepOf] ?? ""
+            #expect(String(format: format, 2, 3) == (language == .italian ? "Passo 2 di 3" : "Step 2 of 3"))
+            #expect(String(format: format, 4, 4) == (language == .italian ? "Passo 4 di 4" : "Step 4 of 4"))
+        }
+    }
+
+    @Test func connectionErrorsDoNotReportAnEmptyList() {
+        let loc = AppLocalization.shared
+        for status: Int? in [nil, 403, 429, 500] {
+            #expect(localizedConnectionSummary(hasCredentials: true, status: status, virtualMachines: 0) == loc.string(.connectionCheckFailed))
+        }
+        #expect(localizedConnectionSummary(hasCredentials: true, status: 401, virtualMachines: 0) == loc.string(.tokenRejected))
+        #expect(localizedConnectionSummary(hasCredentials: true, status: 200, virtualMachines: 0) == loc.string(.noVirtualMachines))
+        #expect(localizedConnectionSummary(hasCredentials: false, status: nil, virtualMachines: 0) == loc.string(.credentialsMissing))
+    }
+
     @Test func everyLocalizationKeyIsNonEmptyInEnglishAndItalian() {
         let english = AppLocalization.catalog(for: .english)
         let italian = AppLocalization.catalog(for: .italian)

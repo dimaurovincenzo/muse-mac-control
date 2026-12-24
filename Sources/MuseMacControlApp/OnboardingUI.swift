@@ -23,6 +23,8 @@ final class OnboardingModel: ObservableObject {
     @Published var sdkToken = ""
     @Published var nodeID = ""
     @Published var banner = ""
+    @Published var confirmClear = false
+    private var lastConnection: (hasCredentials: Bool, status: Int?, count: Int)?
     @Published var connectionSummary = ""
     @Published var launchAtLogin = false
     @Published var busy = false
@@ -127,8 +129,10 @@ final class OnboardingModel: ObservableObject {
             return
         }
         refreshPermissions()
-        if !connectionSummary.isEmpty, previewVirtualMachines == 0 {
-            // Live summaries are regenerated on the next Test Connection.
+        if let result = lastConnection {
+            connectionSummary = localizedConnectionSummary(
+                hasCredentials: result.hasCredentials, status: result.status, virtualMachines: result.count
+            )
         }
     }
 
@@ -149,7 +153,56 @@ final class OnboardingModel: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
+    func reconcileAccount() {
+        guard let live, !busy else { return }
+        launchAtLogin = LaunchAgentFiles.isInstalled(directory: launchAgentsDirectory(), label: currentBundleIdentifier())
+        let loaded = live.store.load()
+        let signedIn = loaded?.hasDeviceTokens == true
+        sdkTokenPresent = !(loaded?.sdkToken ?? "").isEmpty
+        deviceTokenPresent = !(loaded?.accessToken ?? "").isEmpty
+        guard signedIn != machine.hasCredentials else { return }
+        resetSignIn()
+        contact = ""
+        if signedIn {
+            updateMachine { $0.noteCredentialsSaved(); $0.step = .signIn }
+        } else {
+            updateMachine { $0.noteClearedCredentials() }
+        }
+    }
+
+    private func resetSignIn() {
+        stage = .entry
+        code = ""
+        factorCode = ""
+        sdkToken = ""
+        banner = ""
+        connectionSummary = ""
+        lastConnection = nil
+        flow = nil
+        authState = nil
+        sessionAccessToken = nil
+        selectionState = ""
+        twoFactorState = ""
+        selectedMethodID = ""
+        methods = []
+        accounts = []
+    }
+
+    func goBack() {
+        guard !busy else { return }
+        banner = ""
+        if machine.step == .signIn && !machine.showsSignedInBanner && stage != .entry {
+            resetSignIn()
+        } else if machine.step == .signIn && machine.replacingAccount && machine.hasCredentials {
+            resetSignIn()
+            updateMachine { $0.replacingAccount = false }
+        } else {
+            updateMachine { $0.back() }
+        }
+    }
+
     func sendCode() async {
+        guard !busy else { return }
         let loc = AppLocalization.shared
         guard let live else {
             banner = loc.string(.previewOnly)
@@ -181,7 +234,12 @@ final class OnboardingModel: ObservableObject {
     }
 
     func confirmCode() async {
+        guard !busy else { return }
         guard let live, let flow, let authState else { return }
+        guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            banner = AppLocalization.shared.string(.invalidCode)
+            return
+        }
         busy = true
         defer { busy = false }
         do {
@@ -193,6 +251,7 @@ final class OnboardingModel: ObservableObject {
     }
 
     func select(accountRef: String) async {
+        guard !busy else { return }
         guard let live, let flow else { return }
         busy = true
         defer { busy = false }
@@ -209,6 +268,7 @@ final class OnboardingModel: ObservableObject {
     }
 
     func sendFactor(methodID: String) async {
+        guard !busy else { return }
         guard let live, let flow else { return }
         selectedMethodID = methodID
         busy = true
@@ -222,6 +282,7 @@ final class OnboardingModel: ObservableObject {
     }
 
     func confirmFactor(methodID: String) async {
+        guard !busy else { return }
         guard let live, let flow else { return }
         busy = true
         defer { busy = false }
@@ -239,6 +300,7 @@ final class OnboardingModel: ObservableObject {
     }
 
     func mint() async {
+        guard !busy else { return }
         let loc = AppLocalization.shared
         guard let live else {
             banner = loc.string(.previewOnly)
@@ -260,9 +322,10 @@ final class OnboardingModel: ObservableObject {
             try saveMintedCredentials(tokens, deviceID: node, sdkToken: sdkToken.trimmingCharacters(in: .whitespacesAndNewlines), to: live.store)
             deviceTokenPresent = true
             sdkTokenPresent = true
+            resetSignIn()
             updateMachine { $0.noteCredentialsSaved() }
+            await live.supervisor.credentialsDidChange()
             banner = loc.string(.deviceTokenSaved)
-            sessionAccessToken = nil
         } catch {
             banner = safeAuthMessage(error)
         }
@@ -285,10 +348,10 @@ final class OnboardingModel: ObservableObject {
             let loaded = live.store.load()
             deviceTokenPresent = !(loaded?.accessToken ?? "").isEmpty
             sdkTokenPresent = !(loaded?.sdkToken ?? "").isEmpty
+            resetSignIn()
             updateMachine { $0.noteCredentialsSaved() }
-            banner = report.description
-        } catch let error as AuthImportError {
-            banner = error.description
+            Task { await live.supervisor.credentialsDidChange() }
+            banner = localizedImportSummary(report)
         } catch {
             banner = loc.string(.importFailed)
         }
@@ -300,10 +363,13 @@ final class OnboardingModel: ObservableObject {
             try live.store.clear()
             deviceTokenPresent = false
             sdkTokenPresent = false
-            sessionAccessToken = nil
-            flow = nil
+            resetSignIn()
+            contact = ""
             updateMachine { $0.noteClearedCredentials() }
-            stage = .entry
+            Task {
+                await live.supervisor.disconnect()
+                await live.supervisor.credentialsDidChange()
+            }
             banner = AppLocalization.shared.string(.credentialsCleared)
         } catch {
             banner = AppLocalization.shared.string(.credentialsCouldNotClear)
@@ -312,20 +378,25 @@ final class OnboardingModel: ObservableObject {
 
     func useAnotherAccount() {
         updateMachine { $0.showAnotherAccount() }
-        stage = .entry
-        sessionAccessToken = nil
-        banner = ""
+        resetSignIn()
+        contact = ""
     }
 
     func testConnection() async {
-        guard let live else { return }
+        guard let live, !busy else { return }
+        busy = true
+        defer { busy = false }
+        connectionSummary = ""
+        lastConnection = nil
         let loaded = live.store.load()
         let has = loaded?.hasDeviceTokens == true
         guard has, let token = loaded?.accessToken else {
+            lastConnection = (false, nil, 0)
             connectionSummary = localizedConnectionSummary(hasCredentials: false, status: nil, virtualMachines: 0)
             return
         }
         let listed = await live.api.fetchVMs(accessToken: token)
+        lastConnection = (true, listed.status, listed.value.count)
         connectionSummary = localizedConnectionSummary(
             hasCredentials: true,
             status: listed.status,
@@ -338,16 +409,17 @@ final class OnboardingModel: ObservableObject {
             launchAtLogin = enabled
             return
         }
-        guard live != nil else { return }
-        do {
-            if enabled {
-                try installLaunchAgent(dryRun: false)
-            } else {
-                try uninstallLaunchAgent(dryRun: false)
+        guard live != nil, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await updateLoginItem(enabled)
+                launchAtLogin = enabled
+                banner = ""
+            } catch {
+                banner = AppLocalization.shared.string(.launchAtLoginFailed)
             }
-            launchAtLogin = enabled
-        } catch {
-            banner = AppLocalization.shared.string(.launchAtLoginFailed)
         }
     }
 
@@ -358,6 +430,8 @@ final class OnboardingModel: ObservableObject {
 
     private func apply(_ outcome: AuthOutcome) {
         let loc = AppLocalization.shared
+        code = ""
+        factorCode = ""
         switch outcome {
         case .authenticated(let access, _, _, _):
             sessionAccessToken = access
@@ -416,7 +490,7 @@ struct OnboardingView: View {
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        stepBody
+                        stepBody.disabled(model.busy)
                     }
                     .padding(24)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -429,6 +503,10 @@ struct OnboardingView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
+        .alert(localization.t(.clearCredentials), isPresented: $model.confirmClear) {
+            Button(localization.t(.cancel), role: .cancel) {}
+            Button(localization.t(.clearCredentials), role: .destructive) { model.clearCredentials() }
+        } message: { Text(localization.t(.signOutMessage)) }
         .onReceive(NotificationCenter.default.publisher(for: AppLocalization.didChangeNotification)) { _ in
             model.refreshLocalizedContent()
         }
@@ -481,7 +559,7 @@ struct OnboardingView: View {
                 AppIconView(size: 56)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(localization.format(.stepOf, model.machine.step.rawValue))
+                Text(localization.format(.stepOf, model.machine.step.rawValue, OnboardingStep.allCases.count))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Text(stepTitle(model.machine.step))
@@ -545,7 +623,7 @@ struct OnboardingView: View {
             Text(model.sdkTokenPresent ? localization.t(.sdkTokenPresent) : localization.t(.sdkTokenAbsent))
             HStack {
                 Button(localization.t(.signInAnotherAccount)) { model.useAnotherAccount() }
-                Button(localization.t(.clearCredentials)) { model.clearCredentials() }
+                Button(localization.t(.clearCredentials)) { model.confirmClear = true }
             }
         }
         .padding(14)
@@ -585,34 +663,41 @@ struct OnboardingView: View {
             labeledSecure(localization.t(.verificationCode), text: $model.code, prompt: localization.t(.sixDigitCode))
             Button(localization.t(.confirmCode)) { Task { await model.confirmCode() } }
                 .buttonStyle(.borderedProminent)
-                .disabled(model.busy)
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         case .account:
             ForEach(model.accounts, id: \.accountRef) { account in
                 Button(account.displayName) { Task { await model.select(accountRef: account.accountRef) } }
             }
         case .twoFactor:
-            ForEach(model.methods, id: \.methodID) { method in
-                HStack {
-                    Text(method.label.isEmpty ? method.methodType : method.label)
-                    Spacer()
-                    if method.methodType == "SMS" {
-                        Button(localization.t(.sendCode)) { Task { await model.sendFactor(methodID: method.methodID) } }
-                            .disabled(model.busy)
-                    }
+            Picker(localization.t(.chooseFactor), selection: $model.selectedMethodID) {
+                ForEach(model.methods, id: \.methodID) { method in
+                    Text(method.label.isEmpty ? method.methodType : method.label).tag(method.methodID)
+                }
+            }
+            .onChange(of: model.selectedMethodID) { _, _ in
+                model.factorCode = ""
+                model.banner = ""
+            }
+            if model.methods.first(where: { $0.methodID == model.selectedMethodID })?.methodType == "SMS" {
+                Button(localization.t(.sendCode)) {
+                    Task { await model.sendFactor(methodID: model.selectedMethodID) }
                 }
             }
             labeledSecure(localization.t(.twoFactorCode), text: $model.factorCode, prompt: localization.t(.code))
             if !model.selectedMethodID.isEmpty {
                 Button(localization.t(.confirm)) { Task { await model.confirmFactor(methodID: model.selectedMethodID) } }
                     .buttonStyle(.borderedProminent)
-                    .disabled(model.busy)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.factorCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         case .mint:
             labeledSecure(localization.t(.gadgetSDKToken), text: $model.sdkToken, prompt: "mgst_…")
             labeledField(localization.t(.nodeID), text: $model.nodeID, prompt: "homelink-a1b2c3")
             Button(localization.t(.mintAndSave)) { Task { await model.mint() } }
                 .buttonStyle(.borderedProminent)
-                .disabled(model.busy)
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.sdkToken.isEmpty || model.nodeID.isEmpty)
         }
     }
 
@@ -663,11 +748,14 @@ struct OnboardingView: View {
     private var bottomBar: some View {
         HStack {
             if model.machine.step != .welcome {
-                Button(localization.t(.back)) { model.updateMachine { $0.back() } }
+                Button(localization.t(.back)) { model.goBack() }
+                    .disabled(model.busy)
             }
             Spacer()
+            if model.busy { ProgressView().controlSize(.small) }
             if let title = primaryTitle {
                 Button(title) { primaryAction() }
+                    .disabled(model.busy)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             }
@@ -684,6 +772,7 @@ struct OnboardingView: View {
     }
 
     private func primaryAction() {
+        model.banner = ""
         switch model.machine.step {
         case .welcome, .permissions:
             model.updateMachine { $0.advance() }
@@ -765,6 +854,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { nil }
 
     func present() {
+        model.reconcileAccount()
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         if window?.isVisible != true { window?.center() }
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -772,5 +863,6 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         model.refreshPermissions()
+        model.reconcileAccount()
     }
 }

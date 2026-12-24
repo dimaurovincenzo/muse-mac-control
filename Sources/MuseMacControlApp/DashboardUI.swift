@@ -20,6 +20,9 @@ struct DashboardContent: Equatable {
 
 @MainActor
 final class DashboardModel: ObservableObject {
+    @Published var confirmSignOut = false
+    @Published var problem: LocalizationKey?
+    @Published var updatingLogin = false
     @Published var messagesSelected = false
     @Published var visible = false
     @Published var showUpdateSheet = false
@@ -154,32 +157,40 @@ final class DashboardModel: ObservableObject {
         }
     }
 
-    func togglePause() {
-        setKillSwitch(!content.killSwitch)
-    }
-
     func signOut() {
         guard let live else { return }
-        try? live.runtime.store.clear()
+        do {
+            try live.runtime.store.clear()
+        } catch {
+            problem = .credentialsCouldNotClear
+            return
+        }
         Task {
             await live.runtime.supervisor.disconnect()
+            await live.runtime.supervisor.credentialsDidChange()
             refresh()
             live.openSetup()
         }
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
-        guard live != nil else { return }
-        do {
-            if enabled {
-                try installLaunchAgent(dryRun: false)
-            } else {
-                try uninstallLaunchAgent(dryRun: false)
+        guard live != nil, !updatingLogin else { return }
+        updatingLogin = true
+        Task {
+            defer { updatingLogin = false }
+            do {
+                try await updateLoginItem(enabled)
+            } catch {
+                problem = .launchAtLoginFailed
             }
             refresh()
-        } catch {
-            return
         }
+    }
+
+    func showUpdates() {
+        showUpdateSheet = true
+        if case .available = OTAUpdater.shared.state { return }
+        Task { await OTAUpdater.shared.checkForUpdates(userInitiated: true) }
     }
 
     func openSetup() {
@@ -222,15 +233,25 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 16) {
             header
             metrics
-            telemetry
-            permissions
             actions
+            permissions
             updatesCard
             activity
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .windowBackgroundColor))
+        .alert(localization.t(.signOut), isPresented: $model.confirmSignOut) {
+            Button(localization.t(.cancel), role: .cancel) {}
+            Button(localization.t(.signOut), role: .destructive) { model.signOut() }
+        } message: { Text(localization.t(.signOutMessage)) }
+        .alert(localization.t(.appName), isPresented: Binding(
+            get: { model.problem != nil }, set: { if !$0 { model.problem = nil } }
+        )) {
+            Button(localization.t(.ok)) { model.problem = nil }
+        } message: {
+            if let key = model.problem { Text(localization.t(key)) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: AppLocalization.didChangeNotification)) { _ in
             model.refresh()
         }
@@ -251,12 +272,7 @@ struct DashboardView: View {
             Spacer()
             Toggle(localization.t(.autoCheckUpdates), isOn: $updater.autoCheckEnabled)
                 .toggleStyle(.switch)
-            Button(localization.t(.checkForUpdates)) {
-                Task {
-                    await updater.checkForUpdates(userInitiated: true)
-                    model.showUpdateSheet = true
-                }
-            }
+            Button(localization.t(updateButton)) { model.showUpdates() }
             .disabled(updaterBusy)
         }
         .padding(12)
@@ -270,6 +286,14 @@ struct DashboardView: View {
         formatter.dateStyle = .short
         formatter.timeStyle = .short
         return formatter.string(from: date)
+    }
+
+    private var updateButton: LocalizationKey {
+        switch updater.state {
+        case .available: return .viewDetails
+        case .checking: return .checkingForUpdates
+        default: return .checkForUpdates
+        }
     }
 
     private var updaterBusy: Bool {
@@ -286,11 +310,11 @@ struct DashboardView: View {
                 Text(localization.t(.appName))
                     .font(.system(size: 20, weight: .semibold))
                 Text(model.content.deviceName)
+                    .lineLimit(1).truncationMode(.middle).help(model.content.deviceName)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            LanguagePicker()
             StatusPill(
                 title: connectionTitle(model.content.state, killSwitch: model.content.killSwitch),
                 color: connectionColor(model.content.killSwitch ? .killSwitchActive : model.content.state)
@@ -301,91 +325,89 @@ struct DashboardView: View {
             ))
             .toggleStyle(.switch)
             .tint(.red)
-            .labelsHidden()
-            Text(localization.t(.killSwitch))
-                .font(.system(size: 12, weight: .semibold))
+            .help(localization.t(.instantKillSwitchBody))
+            .font(.system(size: 12, weight: .semibold))
         }
     }
 
     private var metrics: some View {
-        HStack(spacing: 10) {
-            MetricCard(
-                title: localization.t(.status),
-                value: connectionTitle(model.content.state, killSwitch: model.content.killSwitch),
-                caption: "\(localization.t(.uptime)) \(model.content.uptime)"
-            )
-            MetricCard(title: localization.t(.commands), value: "\(model.content.commands)", caption: localization.t(.telemetry))
-            MetricCard(title: localization.t(.ptySessions), value: "\(model.content.ptySessions)", caption: localization.t(.active))
-            MetricCard(title: localization.t(.capabilities), value: "\(model.content.capabilities)", caption: localization.t(.commandsExposed))
+        HStack(spacing: 12) {
+            metric(.uptime, model.content.uptime)
+            metric(.commands, String(model.content.commands))
+            metric(.avgExec, "\(model.content.avgExecMS) ms")
+            metric(.avgGap, "\(model.content.avgGapMS) ms")
+            metric(.ptySessions, String(model.content.ptySessions))
+            metric(.capabilities, String(model.content.capabilities))
         }
-    }
-
-    private var telemetry: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(localization.t(.telemetry))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Text("\(model.content.commands)")
-                    .font(.system(size: 18, weight: .semibold))
-                Text(localization.t(.commands))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            Divider().frame(height: 44)
-            telemetryValue(title: localization.t(.avgExec), value: "\(model.content.avgExecMS) ms")
-            telemetryValue(title: localization.t(.avgGap), value: "\(model.content.avgGapMS) ms")
-            Spacer()
-        }
-        .padding(12)
+        .padding(14)
         .background(cardBackground)
     }
 
-    private func telemetryValue(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 18, weight: .semibold))
+    private func metric(_ key: LocalizationKey, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(localization.t(key)).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 18, weight: .semibold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.8).help(value)
         }
-        .frame(minWidth: 110, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     private var permissions: some View {
-        HStack(spacing: 10) {
-            ForEach(model.content.permissions) { card in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(card.title).font(.system(size: 12, weight: .semibold))
-                        Spacer()
-                        TonePill(title: card.pill, tone: card.tone)
-                    }
-                    Button(localization.t(.openSystemSettings)) { model.openSettings(card.id) }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 11))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(localization.t(.permissions)).font(.headline)
+                Spacer()
+                Button { model.recheck() } label: {
+                    Label(localization.t(.recheckPermissions), systemImage: "arrow.clockwise")
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(cardBackground)
+                .controlSize(.small)
+            }
+            HStack(spacing: 10) {
+                ForEach(model.content.permissions) { card in
+                    permissionCard(card)
+                }
             }
         }
     }
 
+    private func permissionCard(_ card: PermissionCardModel) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(card.title).font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 4)
+                TonePill(title: card.pill, tone: card.tone)
+            }
+            Button(localization.t(.openSystemSettings)) { model.openSettings(card.id) }
+                .buttonStyle(.link)
+                .font(.system(size: 12))
+                .accessibilityLabel(localization.t(.openSystemSettings) + " · " + card.title)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardBackground)
+    }
+
     private var actions: some View {
-        HStack(spacing: 10) {
-            Button(localization.t(.reconnect)) { model.connect() }
-            Button(localization.t(.disconnect)) { model.disconnect() }
-            Button(model.content.killSwitch ? localization.t(.resume) : localization.t(.pause)) { model.togglePause() }
+        let state = model.content.state
+        return HStack(spacing: 10) {
+            if state != .missingCredentials {
+                Button(localization.t(state == .connected ? .reconnect : .connect)) { model.connect() }
+                    .disabled(model.content.killSwitch || state == .connecting || state == .reconnecting)
+                Button(localization.t(.disconnect)) { model.disconnect() }
+                    .disabled(!state.canDisconnect || model.content.killSwitch)
+            }
             Toggle(localization.t(.startAtLogin), isOn: Binding(
                 get: { model.content.launchAtLogin },
                 set: { model.setLaunchAtLogin($0) }
             ))
             .toggleStyle(.switch)
+            .disabled(model.updatingLogin)
             Spacer()
-            Button(localization.t(.recheck)) { model.recheck() }
-            Button(localization.t(.signOut)) { model.signOut() }
             Button(localization.t(.openSetup)) { model.openSetup() }
+            if state != .missingCredentials {
+                Button(localization.t(.signOut)) { model.confirmSignOut = true }
+            }
         }
     }
 
@@ -396,6 +418,7 @@ struct DashboardView: View {
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Button(localization.t(.clear)) { model.clearActivity() }
+                    .disabled(model.content.activity.isEmpty)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
@@ -417,7 +440,9 @@ struct DashboardView: View {
                                 .frame(width: 44, alignment: .leading)
                             Text(line.message)
                                 .font(.system(size: 12))
-                                .lineLimit(1)
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                                .help(line.message)
                             Spacer(minLength: 0)
                         }
                     }
@@ -439,6 +464,8 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
     init(model: DashboardModel) {
         self.model = model
         let host = NSHostingController(rootView: ControlPanelView(dashboard: model))
+        // The account list and the activity log scroll inside a user-sized window.
+        host.sizingOptions = []
         let window = NSWindow(contentViewController: host)
         window.title = AppLocalization.shared.string(.appName)
         window.setContentSize(NSSize(width: 920, height: 740))
@@ -478,10 +505,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
 
     func presentUpdates() {
         present()
-        Task { @MainActor in
-            await OTAUpdater.shared.checkForUpdates(userInitiated: true)
-            model.showUpdateSheet = true
-        }
+        model.showUpdates()
     }
 }
 
@@ -494,35 +518,47 @@ struct OTAUpdateSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(localization.t(.updates))
                 .font(.system(size: 18, weight: .semibold))
-            versionRow
-            notes
-            statusLine
-            if showsProgress {
-                ProgressView(value: progressValue)
-                Text(localization.t(.updateProgress))
-                    .font(.system(size: 11))
+            if release != nil {
+                versionRow
+                notes
+                if showsProgress {
+                    statusLine
+                    ProgressView(value: progressValue)
+                }
+                Text(localization.t(.adHocPermissionNote))
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                HStack(spacing: 12) {
+                    if case .checking = updater.state {
+                        ProgressView().controlSize(.small)
+                    }
+                    statusLine
+                }
             }
-            Text(localization.t(.adHocPermissionNote))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button(localization.t(.openOnGitHub)) { openGitHub() }
-                    .disabled(release == nil)
                 Spacer()
-                Button(localization.t(.updateLater)) { isPresented = false }
+                Button(localization.t(release == nil ? .closePanel : .updateLater)) { isPresented = false }
+                    .keyboardShortcut(.cancelAction)
                     .disabled(installing)
-                Button(localization.t(.updateAndRestart)) {
-                    guard let release else { return }
-                    Task { await updater.downloadAndInstall(release) }
+                if let release {
+                    Button(localization.t(.updateAndRestart)) {
+                        Task { await updater.downloadAndInstall(release) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(installing)
+                } else if case .failed = updater.state {
+                    Button(localization.t(.tryAgain)) {
+                        Task { await updater.checkForUpdates(userInitiated: true) }
+                    }
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(release == nil || installing)
             }
         }
         .padding(20)
-        .frame(width: 520, height: 460)
+        .frame(width: 520, height: release == nil ? nil : 460)
+        .interactiveDismissDisabled(installing)
     }
 
     private var release: OTAReleaseInfo? {
@@ -577,7 +613,7 @@ struct OTAUpdateSheet: View {
     private var statusText: String {
         switch updater.state {
         case .checking: return localization.t(.checkingForUpdates)
-        case .upToDate: return localization.t(.updateUpToDate)
+        case .upToDate: return localization.t(.updateUpToDate) + "  v" + OTAUpdater.currentAppVersion().description
         case .available(let info): return localization.format(.updateAvailableBanner, info.version.description)
         case .downloading: return localization.t(.downloadingUpdate)
         case .verifying: return localization.t(.verifyingUpdate)

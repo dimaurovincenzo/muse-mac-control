@@ -75,6 +75,7 @@ public enum LocalizationKey: String, Sendable, Equatable, CaseIterable {
     case signInBeforeMint
     case deviceTokenSaved
     case chooseJSON
+    case importOptionalFields
     case importFailed
     case credentialsCleared
     case credentialsCouldNotClear
@@ -124,6 +125,18 @@ public enum LocalizationKey: String, Sendable, Equatable, CaseIterable {
     case pause
     case resume
     case signOut
+    case signOutMessage
+    case chooseFactor
+    case accountActionFailed
+    case connectionCheckFailed
+    case tryAgain
+    case closePanel
+    case missingWhatsApp
+    case forwardingHint
+    case connectingAccount
+    case telegramFailed
+    case invalidCode
+    case configError
     case recheck
     case openSetup
     case recentActivity
@@ -375,7 +388,7 @@ public final class AppLocalization: @unchecked Sendable {
         .languageEnglish: "English",
         .languageItalian: "Italiano",
         .languageSystem: "System",
-        .stepOf: "Step %d of 4",
+        .stepOf: "Step %d of %d",
         .welcome: "Welcome",
         .signIn: "Muse Sign-In",
         .permissions: "macOS Permissions",
@@ -423,7 +436,8 @@ public final class AppLocalization: @unchecked Sendable {
         .signInBeforeMint: "Sign in before minting a device token.",
         .deviceTokenSaved: "Device token saved to the Keychain.",
         .chooseJSON: "Choose a muse-auth state JSON file",
-        .importFailed: "Import failed.",
+        .importOptionalFields: "Imported. Optional fields missing — %@.",
+        .importFailed: "Could not import credentials. Check the JSON file and device tokens.",
         .credentialsCleared: "Credentials cleared.",
         .credentialsCouldNotClear: "Credentials could not be cleared.",
         .launchAtLoginFailed: "Launch at login could not be updated.",
@@ -443,7 +457,7 @@ public final class AppLocalization: @unchecked Sendable {
         .automation: "Automation",
         .requiredVisual: "Required for visual control",
         .requiredInput: "Required for input and UI inspection",
-        .optionalAutomation: "Optional. Requested on demand by macOS",
+        .optionalAutomation: "Optional. macOS asks when needed.",
         .granted: "Granted",
         .missing: "missing",
         .actionNeeded: "Action Needed",
@@ -471,8 +485,20 @@ public final class AppLocalization: @unchecked Sendable {
         .disconnect: "Disconnect",
         .pause: "Pause",
         .resume: "Resume",
-        .signOut: "Sign Out",
-        .recheck: "Re-check",
+        .signOut: "Sign Out of Muse…",
+        .signOutMessage: "This disconnects Muse and removes its saved sign-in credentials from this Mac. WhatsApp and Telegram accounts are unchanged.",
+        .chooseFactor: "Verification method",
+        .accountActionFailed: "Could not update the account. Check its settings and try again.",
+        .connectionCheckFailed: "Connection check failed. Check your network and try again.",
+        .tryAgain: "Try Again",
+        .closePanel: "Close",
+        .missingWhatsApp: "WhatsApp is unavailable. Use the complete MuseMacControl app with its WhatsApp helper.",
+        .forwardingHint: "Enable forwarding to share incoming messages with Muse.",
+        .connectingAccount: "Linking account…",
+        .telegramFailed: "Could not complete Telegram sign-in. Check your details and try again.",
+        .invalidCode: "Enter the verification code.",
+        .configError: "Could not save your settings. Try again.",
+        .recheck: "Refresh",
         .openSetup: "Open Setup",
         .recentActivity: "Recent Activity",
         .clear: "Clear",
@@ -503,10 +529,10 @@ public final class AppLocalization: @unchecked Sendable {
         .messaging: "Messaging",
         .overview: "Overview",
         .enableMessaging: "Enable Messaging",
-        .messagingDisabledHint: "Messaging is off. No WhatsApp or Telegram listeners run until you turn it on.",
-        .messagingKillSwitchNotice: "Kill Switch is on. Messaging listeners stay stopped until you resume.",
+        .messagingDisabledHint: "Enable messaging to link and start accounts.",
+        .messagingKillSwitchNotice: "The Kill Switch is on. Turn it off in Overview to start or link accounts.",
         .runtimeHealth: "Native engines",
-        .installDependenciesHint: "WhatsApp, Telegram, and media stay on this Mac. Green means that engine is ready.",
+        .installDependenciesHint: "Incoming messages are shared with Muse only for accounts with forwarding on.",
         .whatsappRuntime: "WhatsApp",
         .telegramRuntime: "Telegram",
         .mediaEngine: "Media AI",
@@ -537,20 +563,20 @@ public final class AppLocalization: @unchecked Sendable {
         .telegramPassword: "Two-step verification password",
         .telegramLoginComplete: "Telegram login complete.",
         .noMessagingAccounts: "No messaging accounts yet.",
-        .messagingActiveAccounts: "Messaging: %d account(s)",
+        .messagingActiveAccounts: "Messaging accounts enabled: %d",
         .cancel: "Cancel",
         .whatsapp: "WhatsApp",
         .telegram: "Telegram",
         .dependenciesMissing: "A native messaging engine is not ready.",
         .connectWhatsApp: "+ Connect WhatsApp",
         .connectTelegram: "+ Connect Telegram",
-        .messagingEmptyBody: "Connect WhatsApp or Telegram to read and send messages from this Mac. You only need a name. No technical IDs.",
+        .messagingEmptyBody: "Link WhatsApp using a QR code or a pairing code. Telegram requires a phone number and API credentials.",
         .accountName: "Account name",
         .whatsAppLinkMethod: "How do you want to link this phone?",
         .whatsAppQRRecommended: "QR Code (Recommended)",
         .whatsAppEightCharCode: "8-Character Code",
         .phoneFormatHint: "Use the international format, for example +39 333 1234567.",
-        .whatsAppLinkedDevicesNote: "This links like WhatsApp Web (Linked Devices). Messages stay on this Mac.",
+        .whatsAppLinkedDevicesNote: "Use Linked Devices in WhatsApp on your phone.",
         .nextGenerateQR: "Next: Generate QR",
         .nextGetEightCharCode: "Next: Get 8-Character Code",
         .whatsAppLinkTitle: "Link your phone",
@@ -585,14 +611,14 @@ public final class AppLocalization: @unchecked Sendable {
         .telegramConnectedBody: "%@ is linked and ready on this Mac.",
         .messagingRelink: "Re-link",
         .removeAccountTitle: "Remove this account?",
-        .removeAccountMessage: "%@ will be removed from this Mac. You can connect it again later.",
+        .removeAccountMessage: "Remove “%@” from MuseMacControl? The local archive stays on this Mac.",
         .phoneRequired: "Enter the phone number for this WhatsApp account.",
         .museRoutingTitle: "Where to route messages in Muse",
         .museRoutingMainChat: "Main chat",
         .museRoutingMainChatHint: "Incoming messages go to your main Muse conversation.",
-        .museRoutingAccountSubchat: "Dedicated sub-chat for this account",
+        .museRoutingAccountSubchat: "One chat per account",
         .museRoutingAccountSubchatHint: "All messages from this account go to one Muse sub-chat.",
-        .museRoutingContactSubchat: "One sub-chat per contact or chat",
+        .museRoutingContactSubchat: "One chat per contact or group",
         .museRoutingContactSubchatHint: "Each WhatsApp or Telegram chat gets its own Muse sub-chat.",
         .museSubchatName: "Sub-chat name (optional)",
         .museSubchatNameHint: "Leave empty to use a name based on this account.",
@@ -636,7 +662,7 @@ public final class AppLocalization: @unchecked Sendable {
         .languageEnglish: "English",
         .languageItalian: "Italiano",
         .languageSystem: "Sistema",
-        .stepOf: "Passo %d di 4",
+        .stepOf: "Passo %d di %d",
         .welcome: "Benvenuto",
         .signIn: "Accesso a Muse",
         .permissions: "Autorizzazioni macOS",
@@ -676,7 +702,7 @@ public final class AppLocalization: @unchecked Sendable {
         .startAtLogin: "Avvia al login",
         .back: "Indietro",
         .continueAction: "Continua",
-        .finishAndConnect: "Fine e connessione",
+        .finishAndConnect: "Termina e connetti",
         .previewOnly: "Solo anteprima. Nessuna rete e nessun Portachiavi.",
         .enterEmailOrPhone: "Inserisci un indirizzo email o un numero di telefono.",
         .verificationCodeSent: "Codice di verifica inviato.",
@@ -684,7 +710,8 @@ public final class AppLocalization: @unchecked Sendable {
         .signInBeforeMint: "Accedi prima di creare un token dispositivo.",
         .deviceTokenSaved: "Token dispositivo salvato nel Portachiavi.",
         .chooseJSON: "Scegli un file JSON di stato muse-auth",
-        .importFailed: "Importazione non riuscita.",
+        .importOptionalFields: "Importazione riuscita. Campi facoltativi mancanti — %@.",
+        .importFailed: "Importazione non riuscita. Controlla il file JSON e i token del dispositivo.",
         .credentialsCleared: "Credenziali cancellate.",
         .credentialsCouldNotClear: "Impossibile cancellare le credenziali.",
         .launchAtLoginFailed: "Impossibile aggiornare l'avvio al login.",
@@ -704,7 +731,7 @@ public final class AppLocalization: @unchecked Sendable {
         .automation: "Automazione",
         .requiredVisual: "Necessaria per il controllo visivo",
         .requiredInput: "Necessaria per input e ispezione dell'interfaccia",
-        .optionalAutomation: "Facoltativa. Richiesta da macOS su necessità",
+        .optionalAutomation: "Facoltativa. macOS la richiede quando serve.",
         .granted: "Concessa",
         .missing: "mancante",
         .actionNeeded: "Azione richiesta",
@@ -732,8 +759,20 @@ public final class AppLocalization: @unchecked Sendable {
         .disconnect: "Disconnetti",
         .pause: "Pausa",
         .resume: "Riprendi",
-        .signOut: "Esci",
-        .recheck: "Ricontrolla",
+        .signOut: "Esci dall’account Muse…",
+        .signOutMessage: "Muse verrà disconnessa e le sue credenziali verranno rimosse da questo Mac. Gli account WhatsApp e Telegram resteranno invariati.",
+        .chooseFactor: "Metodo di verifica",
+        .accountActionFailed: "Impossibile aggiornare l’account. Verifica le impostazioni e riprova.",
+        .connectionCheckFailed: "Verifica della connessione non riuscita. Controlla la rete e riprova.",
+        .tryAgain: "Riprova",
+        .closePanel: "Chiudi",
+        .missingWhatsApp: "WhatsApp non disponibile. Usa la versione completa di MuseMacControl con il componente WhatsApp.",
+        .forwardingHint: "Attiva l’inoltro per condividere i messaggi in arrivo con Muse.",
+        .connectingAccount: "Collegamento in corso…",
+        .telegramFailed: "Accesso a Telegram non riuscito. Verifica i dati e riprova.",
+        .invalidCode: "Inserisci il codice di verifica.",
+        .configError: "Impossibile salvare le impostazioni. Riprova.",
+        .recheck: "Aggiorna",
         .openSetup: "Apri configurazione",
         .recentActivity: "Attività recente",
         .clear: "Svuota",
@@ -764,10 +803,10 @@ public final class AppLocalization: @unchecked Sendable {
         .messaging: "Messaggi",
         .overview: "Panoramica",
         .enableMessaging: "Abilita messaggi",
-        .messagingDisabledHint: "I messaggi sono disattivati. Nessun listener WhatsApp o Telegram parte finché non li attivi.",
-        .messagingKillSwitchNotice: "Il blocco di emergenza è attivo. I listener dei messaggi restano fermi finché non riprendi.",
+        .messagingDisabledHint: "Attiva Messaggi per collegare e avviare gli account.",
+        .messagingKillSwitchNotice: "Il blocco di emergenza è attivo. Disattivalo in Panoramica per avviare o collegare gli account.",
         .runtimeHealth: "Motori nativi",
-        .installDependenciesHint: "WhatsApp, Telegram e i media restano su questo Mac. Il verde indica che il motore è pronto.",
+        .installDependenciesHint: "Solo gli account con inoltro attivo condividono i messaggi in arrivo con Muse.",
         .whatsappRuntime: "WhatsApp",
         .telegramRuntime: "Telegram",
         .mediaEngine: "Media AI",
@@ -798,20 +837,20 @@ public final class AppLocalization: @unchecked Sendable {
         .telegramPassword: "Password di verifica in due passaggi",
         .telegramLoginComplete: "Accesso Telegram completato.",
         .noMessagingAccounts: "Nessun account di messaggistica.",
-        .messagingActiveAccounts: "Messaggi: %d account",
+        .messagingActiveAccounts: "Account di messaggistica abilitati: %d",
         .cancel: "Annulla",
         .whatsapp: "WhatsApp",
         .telegram: "Telegram",
         .dependenciesMissing: "Un motore di messaggistica nativo non è pronto.",
         .connectWhatsApp: "+ Collega WhatsApp",
         .connectTelegram: "+ Collega Telegram",
-        .messagingEmptyBody: "Collega WhatsApp o Telegram per leggere e inviare messaggi da questo Mac. Serve solo un nome, nessun ID tecnico.",
+        .messagingEmptyBody: "Collega WhatsApp con un QR o un codice di associazione. Per Telegram servono numero di telefono e credenziali API.",
         .accountName: "Nome account",
         .whatsAppLinkMethod: "Come vuoi collegare questo telefono?",
         .whatsAppQRRecommended: "Codice QR (consigliato)",
         .whatsAppEightCharCode: "Codice di 8 caratteri",
         .phoneFormatHint: "Usa il formato internazionale, ad esempio +39 333 1234567.",
-        .whatsAppLinkedDevicesNote: "Il collegamento funziona come WhatsApp Web (Dispositivi collegati). I messaggi restano su questo Mac.",
+        .whatsAppLinkedDevicesNote: "Apri Dispositivi collegati in WhatsApp sul telefono.",
         .nextGenerateQR: "Avanti: genera QR",
         .nextGetEightCharCode: "Avanti: ottieni codice di 8 caratteri",
         .whatsAppLinkTitle: "Collega il telefono",
@@ -846,14 +885,14 @@ public final class AppLocalization: @unchecked Sendable {
         .telegramConnectedBody: "%@ è collegato e pronto su questo Mac.",
         .messagingRelink: "Ricollega",
         .removeAccountTitle: "Rimuovere questo account?",
-        .removeAccountMessage: "“%@” verrà rimosso da questo Mac. Potrai collegarlo di nuovo in seguito.",
+        .removeAccountMessage: "Vuoi rimuovere “%@” da MuseMacControl? L’archivio locale resterà sul Mac.",
         .phoneRequired: "Inserisci il numero di telefono di questo account WhatsApp.",
         .museRoutingTitle: "Dove inviare i messaggi in Muse",
         .museRoutingMainChat: "Chat principale",
         .museRoutingMainChatHint: "I messaggi in arrivo vanno nella conversazione principale di Muse.",
-        .museRoutingAccountSubchat: "Sotto-chat dedicata a questo account",
+        .museRoutingAccountSubchat: "Una chat per account",
         .museRoutingAccountSubchatHint: "Tutti i messaggi di questo account vanno in una sola sotto-chat di Muse.",
-        .museRoutingContactSubchat: "Una sotto-chat per ogni contatto o chat",
+        .museRoutingContactSubchat: "Una chat per contatto o gruppo",
         .museRoutingContactSubchatHint: "Ogni chat WhatsApp o Telegram ha la propria sotto-chat in Muse.",
         .museSubchatName: "Nome sotto-chat (opzionale)",
         .museSubchatNameHint: "Lascia vuoto per usare un nome basato su questo account.",
@@ -889,10 +928,17 @@ public final class AppLocalization: @unchecked Sendable {
     ]
 }
 
+public func localizedImportSummary(_ report: AuthImportReport) -> String {
+    let loc = AppLocalization.shared
+    guard !report.missing.isEmpty else { return loc.string(.deviceTokenSaved) }
+    return loc.format(.importOptionalFields, report.missing.joined(separator: ", "))
+}
+
 public func localizedConnectionSummary(hasCredentials: Bool, status: Int?, virtualMachines: Int) -> String {
     let loc = AppLocalization.shared
     guard hasCredentials else { return loc.string(.credentialsMissing) }
     if status == 401 { return loc.string(.tokenRejected) }
+    guard let status, (200..<300).contains(status) else { return loc.string(.connectionCheckFailed) }
     if virtualMachines <= 0 { return loc.string(.noVirtualMachines) }
     return loc.format(.foundVirtualMachines, virtualMachines)
 }

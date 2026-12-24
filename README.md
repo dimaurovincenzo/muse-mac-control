@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-black?logo=apple" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
   <img src="https://img.shields.io/badge/License-MIT-green" alt="License: MIT">
-  <a href="https://github.com/dimaurovincenzo/muse-mac-control/releases"><img src="https://img.shields.io/badge/Release-v0.4.1-blue" alt="Release v0.4.1"></a>
+  <a href="https://github.com/dimaurovincenzo/muse-mac-control/releases"><img src="https://img.shields.io/badge/Release-v0.4.2-blue" alt="Release v0.4.2"></a>
   <img src="https://img.shields.io/badge/Languages-EN%20%2F%20IT-informational" alt="Languages: EN / IT">
 </p>
 
@@ -23,7 +23,7 @@
 - **100% native Swift and macOS frameworks.** ScreenCaptureKit, `CGEvent`, `AXUIElement`, and a POSIX PTY. No Python or Node runtime.
 - **37 capabilities** advertised in `commands_v2`, including `action.batch` with `capture_after`, `screen.send_to_chat`, `device.guide`, optional `msg.*` messaging, and per-command timing telemetry.
 - **Optional Messaging module.** WhatsApp and Telegram stay off until you enable them in the Control Panel.
-- **Kill switch.** The menu item **Kill Switch**, the control-panel toggle, and **Pause** share one gate (`UserDefaults` key `killSwitchActive`). While it is on, every command returns `kill_switch_active: remote control is disabled`, the link disconnects, and open PTY sessions close.
+- **Kill switch.** The **Kill Switch** in the menu bar and the Control Panel share one setting (`UserDefaults` key `killSwitchActive`). While it is on, every command returns `kill_switch_active: remote control is disabled`, the link disconnects, and open PTY sessions close.
 - **Native UI.** Four-step onboarding, a control panel, a Dock icon, and a menu-bar item, with live English / Italian localization.
 - **Built-in OTA updates.** The app checks GitHub Releases, verifies the zip SHA-256, and can install a newer `MuseMacControl.app` after you confirm.
 - **Local secrets stay local.** Device tokens live in the Keychain. Logs and `--status` print `present` or `absent` only.
@@ -57,7 +57,7 @@ Requirements: macOS 14 or newer on Apple Silicon for the published zip. The Swif
 
 ### Option A — GitHub Release (ad-hoc signed)
 
-1. Download `MuseMacControl-v0.4.1-macos-arm64.zip` from [GitHub Releases](https://github.com/dimaurovincenzo/muse-mac-control/releases).
+1. Download `MuseMacControl-v0.4.2-macos-arm64.zip` from [GitHub Releases](https://github.com/dimaurovincenzo/muse-mac-control/releases).
 2. Unzip and move `MuseMacControl.app` to `/Applications`.
 3. Clear the Gatekeeper quarantine flag:
 
@@ -150,6 +150,8 @@ Screen Recording is required for captures and for window titles. Accessibility i
 
 Messaging is opt-in and disabled by default (`messagingEnabled == false`). Until you turn on **Enable Messaging** in the Control Panel, no WhatsApp or Telegram listener starts, and every `msg.*` command returns `messaging_disabled`.
 
+Forwarding incoming messages to Muse is off by default for accounts added in the Control Panel. Enable it per account and choose where messages go. Existing forwarding preferences are preserved.
+
 Each account is isolated under `~/Library/Application Support/MuseMacControl/messaging/<account-id>/`. WhatsApp uses a linked-device session; Telegram API ID and API Hash stay in the macOS Keychain, never in `accounts.json`. Pair WhatsApp with the in-app QR code or 8-character code, and sign in to Telegram with the step-by-step OTP / 2FA sheet.
 
 The signed app is self-contained: WhatsApp uses `Contents/Helpers/muse-wa-bridge`, Telegram runs in-process with TDLib, and Media AI uses PDFKit plus AVFoundation. `ffmpeg` on `PATH` is an optional fallback for exotic media formats and is never required.
@@ -193,7 +195,7 @@ One command per invocation. An unknown flag, a second command, or `--dry-run` wi
 | Flag | Effect |
 | --- | --- |
 | *(none)* | Menu-bar app. Connects when credentials exist and the kill switch is off. |
-| `--version` | Print `0.4.1`. |
+| `--version` | Print `0.4.2`. |
 | `--health` | Print `device.health` JSON. |
 | `--status` | Redacted credential fields (`present` / `absent`, or `credentials: absent`), whether the launch-agent plist exists, telemetry, and the three permission states. |
 | `--check-permissions` | Print `screen_recording`, `accessibility`, and `automation`. |

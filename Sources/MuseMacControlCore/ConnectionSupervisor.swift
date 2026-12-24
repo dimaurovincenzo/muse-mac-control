@@ -137,6 +137,14 @@ public actor ConnectionSupervisor: LinkControlling {
 
     public func status() -> ConnectionStatus { cache.current() }
 
+    /// Update the idle panel and menu after an import, without initiating a connection.
+    public func credentialsDidChange() {
+        let state = cache.current().state
+        guard state == .disconnected || state == .missingCredentials else { return }
+        let next: ConnectionState = store.load()?.hasDeviceTokens == true ? .disconnected : .missingCredentials
+        if next != state { publish(next) }
+    }
+
     public func connect() async {
         guard allowConnect else { return }
         connectGeneration += 1

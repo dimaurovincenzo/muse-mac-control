@@ -207,6 +207,12 @@ public final class MessagingSupervisor: @unchecked Sendable {
         }
         config.accounts[index].enabled = true
         try MessagingStoreFiles.saveConfig(config)
+        // Explicit retry replaces an inactive worker instead of leaving it in the registry.
+        lock.withLock {
+            if let worker = workers[accountID], worker.status == .error || worker.status == .stopped {
+                stopWorkerLocked(accountID)
+            }
+        }
         startIfEnabled()
     }
 
@@ -313,14 +319,10 @@ public final class MessagingSupervisor: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !stopped, MessagingSettings.messagingEnabled, !KillSwitch.shared.isActive() else { return }
-        guard !pairingIDs.contains(account.id) else { return }
-        if account.platform == .telegram {
-            guard workers[account.id]?.status == .error else { return }
-            startWorkerLocked(account)
-            return
-        }
-        guard workers[account.id]?.process == nil, workers[account.id]?.status != .pairing else { return }
-        startWorkerLocked(account)
+        // A scheduled retry must not resurrect an account stopped or removed in the panel.
+        guard !pairingIDs.contains(account.id), let worker = workers[account.id],
+              worker.status == .error, worker.process == nil else { return }
+        startWorkerLocked(worker.account)
     }
 
     private func startWorkerLocked(_ account: MessagingAccount) {

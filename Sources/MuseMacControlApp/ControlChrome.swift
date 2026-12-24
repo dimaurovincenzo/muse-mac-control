@@ -93,9 +93,9 @@ func connectionColor(_ state: ConnectionState) -> Color {
 
 func pillColor(_ tone: PillTone) -> Color {
     switch tone {
-    case .good: return Color(red: 0.16, green: 0.62, blue: 0.28)
-    case .warn: return Color(red: 0.78, green: 0.42, blue: 0.10)
-    case .neutral: return Color(red: 0.28, green: 0.40, blue: 0.62)
+    case .good: return .green
+    case .warn: return .orange
+    case .neutral: return .secondary
     }
 }
 
@@ -130,36 +130,20 @@ struct TonePill: View {
     var tone: PillTone
 
     var body: some View {
-        Text(title)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(pillColor(tone))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(pillColor(tone).opacity(0.14), in: Capsule())
+        HStack(spacing: 4) {
+            Circle().fill(pillColor(tone)).frame(width: 6, height: 6)
+            Text(title).font(.system(size: 11, weight: .medium))
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(pillColor(tone).opacity(0.14), in: Capsule())
     }
 }
 
-struct MetricCard: View {
-    var title: String
-    var value: String
-    var caption: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 18, weight: .semibold))
-                .lineLimit(1)
-            Text(caption)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(cardBackground)
+extension ConnectionState {
+    var canDisconnect: Bool {
+        self == .connected || self == .connecting || self == .reconnecting
     }
 }
 
