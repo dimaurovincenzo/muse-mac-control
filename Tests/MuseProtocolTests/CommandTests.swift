@@ -5,6 +5,34 @@ import Testing
 @testable import MuseProtocol
 
 struct CommandTests {
+    @Test func adminRequestsFailClosedWithoutLocalGUI() {
+        let request: [String: JSONValue] = ["command": .string("/usr/bin/id -u"), "as_admin": .bool(true)]
+        let result = CommandRegistry.run(command: "system.run", params: request, timeoutMS: 1000)
+        #expect(!result.ok)
+        #expect(result.error?.hasPrefix("admin_unavailable") == true)
+        #expect(result.payload.isEmpty)
+        let malformed = request.merging(["as_admin": .string("yes")]) { _, new in new }
+        #expect(!systemRun(params: malformed, timeoutMS: 1000).ok)
+        #expect(!systemRun(params: request.merging(["cwd": .string("/")]) { _, new in new }, timeoutMS: nil).ok)
+        let paused = KillSwitch.shared.whileActive {
+            CommandRegistry.run(command: "system.run", params: request, timeoutMS: nil)
+        }
+        #expect(paused.error == killSwitchError)
+        #expect(CommandRegistry.specs()["system.run"]?.object?["optional"]?.object?["as_admin"] != nil)
+    }
+
+    @Test func adminReviewShowsOneLiteralCommand() {
+        #expect(LocalAdminReview.canDisplay("/usr/bin/id -u"))
+        for invalid in ["", " ", "id\nwhoami", "id\r", "id\0", "id\u{202e}", String(repeating: "x", count: 161)] {
+            #expect(!LocalAdminReview.canDisplay(invalid))
+        }
+        let script = LocalAdminReview.reviewScript(#"echo "a\b""#)
+        #expect(script.hasPrefix(#"set proposal to "echo \"a\\b\"""#))
+        #expect(script.contains("default button 1 cancel button 1"))
+        #expect(script.contains("with administrator privileges"))
+        #expect(!script.contains("with password"))
+    }
+
     @Test func systemRunCapturesStreamsAndExitCode() {
         let result = systemRun(
             params: ["command": .string("printf out; printf err >&2; exit 3")],

@@ -47,10 +47,11 @@ enum TelegramLoginStep: Equatable {
 
 @MainActor
 final class MessagingPanelModel: ObservableObject {
-    @Published var enabled = MessagingSettings.messagingEnabled
-    @Published var killSwitch = KillSwitch.shared.isActive()
-    @Published var health = MessagingRuntimeSupport.health()
-    @Published var accounts: [MessagingAccountRow] = []
+    @Published private(set) var enabled = MessagingSettings.messagingEnabled
+    @Published private(set) var killSwitch = KillSwitch.shared.isActive()
+    @Published private(set) var health = MessagingRuntimeSupport.health()
+    @Published private(set) var accounts: [MessagingAccountRow] = []
+    @Published private(set) var changing = false
     @Published var banner = ""
     @Published var sheet: MessagingSheet?
 
@@ -76,31 +77,41 @@ final class MessagingPanelModel: ObservableObject {
     @Published var draftRoutingMode: MuseChatRoutingMode = .mainChat
     @Published var draftSubchatSlug = ""
 
-    private var timer: Timer?
+    private var revision = 0
     private var pairProcess: Process?
     private var pairOutput = ""
     private var qrWatch: Timer?
 
-    func start() {
-        refresh()
-        guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+    // A single serial poll, cancelled when the tab or window is hidden.
+    // Reading status must never start a listener or wait for its lock on AppKit.
+    func observeAccounts() async {
+        let tools = MessagingRuntimeSupport.health()
+        if health != tools { health = tools }
+        while !Task.isCancelled {
+            await readStatus()
+            do { try await Task.sleep(for: .seconds(2)) } catch { break }
         }
     }
 
-    func stopTimers() {
-        timer?.invalidate()
-        timer = nil
-        stopPairWatch()
+    private func refresh() {
+        revision &+= 1
+        Task { await readStatus() }
     }
 
-    func refresh() {
-        enabled = MessagingSettings.messagingEnabled
-        killSwitch = KillSwitch.shared.isActive()
-        health = MessagingRuntimeSupport.health()
+    private func readStatus() async {
+        let requested = revision
+        let rows = await Self.loadRows()
+        guard !Task.isCancelled, requested == revision else { return }
+        let on = MessagingSettings.messagingEnabled
+        let paused = KillSwitch.shared.isActive()
+        if enabled != on { enabled = on }
+        if killSwitch != paused { killSwitch = paused }
+        if accounts != rows { accounts = rows }
+    }
+
+    nonisolated private static func loadRows() async -> [MessagingAccountRow] {
         let snaps = Dictionary(uniqueKeysWithValues: MessagingSupervisor.shared.snapshots().map { ($0.accountID, $0) })
-        accounts = MessagingStoreFiles.loadConfig().accounts.map { account in
+        return MessagingStoreFiles.loadConfig().accounts.map { account in
             let snap = snaps[account.id]
             return MessagingAccountRow(
                 id: account.id,
@@ -114,42 +125,42 @@ final class MessagingPanelModel: ObservableObject {
                 museSubchatSlug: account.museSubchatSlug ?? ""
             )
         }
-        if enabled, !killSwitch {
-            MessagingSupervisor.shared.startIfEnabled()
-        }
-        if whatsAppStep == .link {
-            completeWhatsAppPairIfReady()
+    }
+
+    private func change(_ operation: @escaping @Sendable () throws -> Void) {
+        guard !changing else { return }
+        changing = true
+        revision &+= 1
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated, operation: operation).value
+                banner = ""
+            } catch {
+                banner = error.localizedDescription
+            }
+            await readStatus()
+            changing = false
         }
     }
 
     func setEnabled(_ on: Bool) {
-        MessagingSettings.messagingEnabled = on
-        if on {
-            if KillSwitch.shared.isActive() {
-                MessagingSupervisor.shared.stopAll()
-            } else {
-                MessagingSupervisor.shared.startIfEnabled()
-            }
-        } else {
-            MessagingSupervisor.shared.stopAll()
+        change {
+            MessagingSettings.messagingEnabled = on
+            MessagingSupervisor.shared.startIfEnabled()
         }
-        refresh()
     }
 
     func startAccount(_ id: String) {
-        try? MessagingSupervisor.shared.startAccount(id)
-        refresh()
+        change { try MessagingSupervisor.shared.startAccount(id) }
     }
 
     func stopAccount(_ id: String) {
-        try? MessagingSupervisor.shared.stopAccount(id)
-        refresh()
+        change { try MessagingSupervisor.shared.stopAccount(id) }
     }
 
     func removeAccount(_ id: String) {
-        try? MessagingSupervisor.shared.removeAccount(id)
         pendingRemove = nil
-        refresh()
+        change { try MessagingSupervisor.shared.removeAccount(id) }
     }
 
     func openWhatsApp(existingID: String? = nil) {
@@ -517,21 +528,28 @@ final class MessagingPanelModel: ObservableObject {
             let data = handle.availableData
             guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.pairProcess === process else { return }
                 self.pairOutput += text
                 self.consumePairOutput()
             }
         }
         process.terminationHandler = { [weak self] proc in
             Task { @MainActor in
+                guard self?.pairProcess === proc else { return }
                 self?.finishWhatsAppPair(exitCode: proc.terminationStatus)
             }
         }
     }
 
     private func consumePairOutput() {
-        for line in pairOutput.split(whereSeparator: \.isNewline) {
-            guard let event = MessagingRuntimeSupport.parseWhatsAppPairEvent(String(line)) else { continue }
+        // Consume complete lines once, keeping only the unfinished event.
+        while let end = pairOutput.firstIndex(where: \.isNewline) {
+            let line = String(pairOutput[..<end])
+            pairOutput.removeSubrange(...end)
+            guard let event = MessagingRuntimeSupport.parseWhatsAppPairEvent(line) else {
+                if let code = MessagingRuntimeSupport.parseWhatsAppPairingCode(line) { pairingCode = code }
+                continue
+            }
             switch event["type"] {
             case "qr":
                 if let code = event["code"], let image = Self.qrImage(from: code) {
@@ -547,15 +565,14 @@ final class MessagingPanelModel: ObservableObject {
                 }
             case "paired":
                 completeWhatsAppPairIfReady(force: true)
+                return
             case "error":
-                sheetStatus = event["message"] ?? String(line)
+                sheetStatus = AppLocalization.shared.string(.pairFailed)
             default:
                 break
             }
         }
-        if pairingCode.isEmpty, let code = MessagingRuntimeSupport.parseWhatsAppPairingCode(pairOutput) {
-            pairingCode = code
-        }
+        if pairOutput.utf8.count > 65536 { pairOutput = "" }
         completeWhatsAppPairIfReady()
     }
 
@@ -602,7 +619,7 @@ final class MessagingPanelModel: ObservableObject {
         stopPairWatch()
         sheetBusy = false
         MessagingSupervisor.shared.endPairing(draftID, startListener: false)
-        sheetStatus = pairOutput.isEmpty ? "pair exited \(exitCode)" : pairOutput
+        sheetStatus = AppLocalization.shared.string(.pairFailed)
         refresh()
     }
 
@@ -616,6 +633,7 @@ final class MessagingPanelModel: ObservableObject {
             process.terminate()
         }
         pairProcess = nil
+        pairOutput = ""
     }
 }
 
@@ -628,7 +646,6 @@ private func normalizedPhone(_ raw: String) -> String {
 
 struct ControlPanelView: View {
     @ObservedObject var dashboard: DashboardModel
-    @StateObject private var messaging = MessagingPanelModel()
     @ObservedObject var localization = LocalizationController.shared
     @ObservedObject var updater = OTAUpdater.shared
 
@@ -646,15 +663,18 @@ struct ControlPanelView: View {
                 .padding(.vertical, 8)
                 .background(Color.accentColor.opacity(0.10))
             }
-            TabView {
+            TabView(selection: $dashboard.messagesSelected) {
                 DashboardView(model: dashboard)
                     .tabItem { Label(localization.t(.overview), systemImage: "gauge") }
-                MessagingPanelView(model: messaging)
+                    .tag(false)
+                MessagingPanelView(active: dashboard.messagesSelected && dashboard.visible)
+                    .tag(true)
                     .tabItem { Label(localization.t(.messaging), systemImage: "message") }
             }
         }
-        .onAppear { messaging.start() }
-        .onDisappear { messaging.stopTimers() }
+        .onChange(of: dashboard.visible && !dashboard.messagesSelected, initial: true) { _, visible in
+            if visible { dashboard.start() } else { dashboard.stop() }
+        }
         .sheet(isPresented: $dashboard.showUpdateSheet) {
             OTAUpdateSheet(isPresented: $dashboard.showUpdateSheet)
         }
@@ -662,14 +682,22 @@ struct ControlPanelView: View {
 }
 
 struct MessagingPanelView: View {
-    @ObservedObject var model: MessagingPanelModel
+    let active: Bool
+    @StateObject private var model = MessagingPanelModel()
     @ObservedObject var localization = LocalizationController.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
             healthBanner
+            if !model.banner.isEmpty {
+                Text(model.banner).foregroundStyle(.red).lineLimit(2)
+            }
             accountList
+        }
+        .disabled(model.changing)
+        .task(id: active) {
+            if active { await model.observeAccounts() }
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -699,9 +727,6 @@ struct MessagingPanelView: View {
             }
         } message: {
             Text(localization.format(.removeAccountMessage, model.pendingRemove?.label ?? ""))
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AppLocalization.didChangeNotification)) { _ in
-            model.refresh()
         }
     }
 
@@ -810,13 +835,14 @@ struct MessagingPanelView: View {
                     .foregroundStyle(row.platform == .whatsapp ? Color.green : Color.blue)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.label).font(.system(size: 13, weight: .semibold))
+                    Text(row.label).font(.system(size: 13, weight: .semibold)).lineLimit(1).help(row.label)
                     HStack(spacing: 6) {
                         TonePill(
                             title: row.platform == .whatsapp ? localization.t(.whatsapp) : localization.t(.telegram),
                             tone: .neutral
                         )
                         TonePill(title: routingBadge(row), tone: row.museForwardingEnabled ? .neutral : .warn)
+                            .lineLimit(1).help(routingBadge(row))
                     }
                 }
                 Spacer()
@@ -909,6 +935,19 @@ struct MessagingPanelView: View {
     }
 }
 
+private struct WizardContent<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content().fixedSize(horizontal: false, vertical: true)
+            ScrollView { content().padding(4) }
+        }
+        .frame(maxHeight: 470)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct WhatsAppWizardSheet: View {
     @ObservedObject var model: MessagingPanelModel
     @ObservedObject var localization = LocalizationController.shared
@@ -918,10 +957,12 @@ struct WhatsAppWizardSheet: View {
             Text(localization.t(.connectWhatsApp).replacingOccurrences(of: "+ ", with: ""))
                 .font(.system(size: 16, weight: .semibold))
             WizardStepIndicator(current: whatsAppIndex, total: 3)
-            switch model.whatsAppStep {
-            case .setup: setupStep
-            case .link: linkStep
-            case .done: doneStep
+            WizardContent {
+                switch model.whatsAppStep {
+                case .setup: setupStep
+                case .link: linkStep
+                case .done: doneStep
+                }
             }
         }
         .padding(20)
@@ -1057,11 +1098,13 @@ struct TelegramWizardSheet: View {
             Text(localization.t(.connectTelegram).replacingOccurrences(of: "+ ", with: ""))
                 .font(.system(size: 16, weight: .semibold))
             WizardStepIndicator(current: telegramIndex, total: 4)
-            switch model.telegramStep {
-            case .details: detailsStep
-            case .otp: otpStep
-            case .password: passwordStep
-            case .done: doneStep
+            WizardContent {
+                switch model.telegramStep {
+                case .details: detailsStep
+                case .otp: otpStep
+                case .password: passwordStep
+                case .done: doneStep
+                }
             }
         }
         .padding(20)

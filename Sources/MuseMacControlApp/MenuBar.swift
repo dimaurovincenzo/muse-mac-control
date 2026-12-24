@@ -27,6 +27,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.autoenablesItems = false
         menu.delegate = self
         statusItem.menu = menu
+        installMainMenu()
         apply(cache.current())
         cache.setListener { [weak self] status in
             Task { @MainActor in
@@ -40,6 +41,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
+                self.installMainMenu()
                 self.apply(self.latest)
                 if let menu = self.statusItem.menu { self.rebuild(menu) }
             }
@@ -50,6 +52,28 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self.rebuild(menu)
             }
         }
+    }
+
+    private func installMainMenu() {
+        let loc = AppLocalization.shared
+        let main = NSMenu()
+        let app = NSMenu(title: loc.string(.appName))
+        main.addItem(withTitle: app.title, action: nil, keyEquivalent: "").submenu = app
+        app.addItem(item(loc.string(.openControlPanel), action: #selector(openControlPanel)))
+        app.addItem(withTitle: loc.string(.closeWindow), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        app.addItem(.separator())
+        app.addItem(withTitle: loc.string(.quit), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let edit = NSMenu(title: loc.string(.editMenu))
+        main.addItem(withTitle: edit.title, action: nil, keyEquivalent: "").submenu = edit
+        edit.addItem(withTitle: loc.string(.undoEdit), action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: loc.string(.redoEdit), action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: loc.string(.cutText), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: loc.string(.copyCode), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: loc.string(.pasteText), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: loc.string(.selectAllText), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        NSApp.mainMenu = main
     }
 
     func menuWillOpen(_ menu: NSMenu) {

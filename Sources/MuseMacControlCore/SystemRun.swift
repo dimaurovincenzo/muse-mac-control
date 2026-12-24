@@ -2,6 +2,9 @@ import Darwin
 import Foundation
 import MuseProtocol
 
+// Keep the same search order as muse-desktop-bridge, even on a Finder launch.
+let macCommandPath = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
 private let defaultTimeoutMS = 120_000
 private let maxTimeoutMS = 600_000
 
@@ -10,6 +13,16 @@ public func systemRun(params: [String: JSONValue], timeoutMS: Int?) -> CommandRe
         return .failure("command is required")
     }
     let timeout = resolveTimeout(params: params["timeout_ms"]?.int, invoke: timeoutMS)
+    if let requested = params["as_admin"] {
+        guard let admin = requested.bool else { return .failure("invalid_params: as_admin must be boolean") }
+        if admin {
+            guard params.keys.allSatisfy({ ["command", "as_admin", "timeout_ms"].contains($0) }),
+                  LocalAdminReview.canDisplay(command) else {
+                return .failure("invalid_params: provide one visible command up to 160 bytes, without cwd or credentials")
+            }
+            return LocalAdminReview.shared.request(command, timeout: timeout)
+        }
+    }
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     let cwd = params["cwd"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? home
     var isDirectory: ObjCBool = false
@@ -23,7 +36,7 @@ public func systemRun(params: [String: JSONValue], timeoutMS: Int?) -> CommandRe
         "HOME=\(home)",
         "USER=\(user)",
         "LOGNAME=\(user)",
-        "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "PATH=\(macCommandPath)",
         "LANG=C.UTF-8",
         "TMPDIR=\(FileManager.default.temporaryDirectory.path)",
     ]
@@ -166,7 +179,7 @@ private func exitCode(_ status: Int32) -> Int {
     return -Int(signal)
 }
 
-private func readCapped(_ handle: FileHandle) -> Data {
+func readCapped(_ handle: FileHandle) -> Data {
     let cap = maxCommandOutputBytes + 1
     var kept = Data()
     while kept.count <= maxCommandOutputBytes {

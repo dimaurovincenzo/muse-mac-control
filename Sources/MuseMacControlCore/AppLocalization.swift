@@ -140,6 +140,16 @@ public enum LocalizationKey: String, Sendable, Equatable, CaseIterable {
     case openControlPanel
     case openSetupMenu
     case quit
+    case closeWindow
+    case editMenu
+    case undoEdit
+    case redoEdit
+    case cutText
+    case pasteText
+    case selectAllText
+    case adminReview
+    case adminAuthenticate
+    case pairFailed
     case ok
     case credentials
     case messaging
@@ -478,6 +488,16 @@ public final class AppLocalization: @unchecked Sendable {
         .openControlPanel: "Open Control Panel…",
         .openSetupMenu: "Open Setup / Onboarding…",
         .quit: "Quit MuseMacControl",
+        .closeWindow: "Close Window",
+        .editMenu: "Edit",
+        .undoEdit: "Undo",
+        .redoEdit: "Redo",
+        .cutText: "Cut",
+        .pasteText: "Paste",
+        .selectAllText: "Select All",
+        .adminReview: "Muse asks you to run this command as root on the Mac. Its output will be returned to Muse. Continue only if you understand the entire command.",
+        .adminAuthenticate: "Review and authenticate",
+        .pairFailed: "Link failed. Please try again.",
         .ok: "OK",
         .credentials: "Credentials",
         .messaging: "Messaging",
@@ -729,6 +749,16 @@ public final class AppLocalization: @unchecked Sendable {
         .openControlPanel: "Apri pannello di controllo…",
         .openSetupMenu: "Apri configurazione…",
         .quit: "Esci da MuseMacControl",
+        .closeWindow: "Chiudi finestra",
+        .editMenu: "Modifica",
+        .undoEdit: "Annulla",
+        .redoEdit: "Ripristina",
+        .cutText: "Taglia",
+        .pasteText: "Incolla",
+        .selectAllText: "Seleziona tutto",
+        .adminReview: "Muse ti chiede di eseguire questo comando come root sul Mac. Muse riceverà il risultato. Continua solo se comprendi tutto il comando.",
+        .adminAuthenticate: "Procedi con autenticazione",
+        .pairFailed: "Collegamento non riuscito. Riprova.",
         .ok: "OK",
         .credentials: "Credenziali",
         .messaging: "Messaggi",

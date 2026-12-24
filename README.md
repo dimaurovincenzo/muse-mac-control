@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-black?logo=apple" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
   <img src="https://img.shields.io/badge/License-MIT-green" alt="License: MIT">
-  <a href="https://github.com/dimaurovincenzo/muse-mac-control/releases"><img src="https://img.shields.io/badge/Release-v0.4.0-blue" alt="Release v0.4.0"></a>
+  <a href="https://github.com/dimaurovincenzo/muse-mac-control/releases"><img src="https://img.shields.io/badge/Release-v0.4.1-blue" alt="Release v0.4.1"></a>
   <img src="https://img.shields.io/badge/Languages-EN%20%2F%20IT-informational" alt="Languages: EN / IT">
 </p>
 
@@ -24,7 +24,7 @@
 - **37 capabilities** advertised in `commands_v2`, including `action.batch` with `capture_after`, `screen.send_to_chat`, `device.guide`, optional `msg.*` messaging, and per-command timing telemetry.
 - **Optional Messaging module.** WhatsApp and Telegram stay off until you enable them in the Control Panel.
 - **Kill switch.** The menu item **Kill Switch**, the control-panel toggle, and **Pause** share one gate (`UserDefaults` key `killSwitchActive`). While it is on, every command returns `kill_switch_active: remote control is disabled`, the link disconnects, and open PTY sessions close.
-- **Native UI.** Four-step onboarding, a control panel, and a menu-bar agent, with live English / Italian localization.
+- **Native UI.** Four-step onboarding, a control panel, a Dock icon, and a menu-bar item, with live English / Italian localization.
 - **Built-in OTA updates.** The app checks GitHub Releases, verifies the zip SHA-256, and can install a newer `MuseMacControl.app` after you confirm.
 - **Local secrets stay local.** Device tokens live in the Keychain. Logs and `--status` print `present` or `absent` only.
 
@@ -57,7 +57,7 @@ Requirements: macOS 14 or newer on Apple Silicon for the published zip. The Swif
 
 ### Option A — GitHub Release (ad-hoc signed)
 
-1. Download `MuseMacControl-v0.4.0-macos-arm64.zip` from [GitHub Releases](https://github.com/dimaurovincenzo/muse-mac-control/releases).
+1. Download `MuseMacControl-v0.4.1-macos-arm64.zip` from [GitHub Releases](https://github.com/dimaurovincenzo/muse-mac-control/releases).
 2. Unzip and move `MuseMacControl.app` to `/Applications`.
 3. Clear the Gatekeeper quarantine flag:
 
@@ -81,6 +81,10 @@ swift test
 ```
 
 `./scripts/build-app.sh` writes `dist/MuseMacControl.app`. Copy that bundle to `/Applications`, or run it from `dist`. Default signing picks the first local `Apple Development` identity so macOS TCC grants survive rebuilds. `--adhoc` (or `SIGN_IDENTITY=-`) always signs with `codesign --force --deep --sign -`.
+
+## Closing the app
+
+Closing the panel with the red button or ⌘W keeps Muse connected. Click the Dock icon to reopen it. Press ⌘Q or choose **Quit MuseMacControl** to stop the app. If the interface is unresponsive, use ⌥⌘Esc and select **MuseMacControl**.
 
 ## Capabilities
 
@@ -113,6 +117,12 @@ Every command is registered in `CommandRegistry` and advertised in `commands_v2`
 | `ui.action` | Accessibility action on a ref, a query match, or the focused element. Requires Accessibility. |
 
 ### Terminal and files
+
+Muse can invoke `system.run` and `terminal.open` directly. Both default to the macOS account’s home directory and include the desktop bridge’s Homebrew paths. They inherit the account’s privileges. No password is passed by the app and no sudo policy is installed.
+
+For an administrative operation the connected GUI accepts a proposal via `system.run` with `as_admin: true`. Review the exact command and the output sharing notice locally, then approve in the macOS authentication dialog or cancel. Each request uses a separate process. The default action is Cancel. Approval covers the entire command, including any subprocesses and side effects. Only approve commands you understand. Never put secrets in a command or return sensitive output.
+
+A proposal accepts one printable ASCII line of up to 160 bytes, without a working directory override. It runs via the macOS system shell with no interactive input. The app suspends new remote commands during review. A timeout or disconnect abandons the request and cannot undo work already started. Inspect the Mac before retrying. Headless mode and persistent PTYs have no administrative approval path.
 
 | Command | Description |
 | --- | --- |
@@ -183,7 +193,7 @@ One command per invocation. An unknown flag, a second command, or `--dry-run` wi
 | Flag | Effect |
 | --- | --- |
 | *(none)* | Menu-bar app. Connects when credentials exist and the kill switch is off. |
-| `--version` | Print `0.4.0`. |
+| `--version` | Print `0.4.1`. |
 | `--health` | Print `device.health` JSON. |
 | `--status` | Redacted credential fields (`present` / `absent`, or `credentials: absent`), whether the launch-agent plist exists, telemetry, and the three permission states. |
 | `--check-permissions` | Print `screen_recording`, `accessibility`, and `automation`. |
@@ -199,7 +209,7 @@ One command per invocation. An unknown flag, a second command, or `--dry-run` wi
 | `--preview-language en\|it\|system` | With `--preview-ui`, render that screen in English, Italian, or the current language. |
 | `--send-image <path>` | One-shot `send_image` of a JPEG, PNG, GIF, or WebP file using Keychain credentials. Optional `--message <text>`. |
 
-**Launch at login** writes `~/Library/LaunchAgents/<bundle-id>.plist` and loads it with `launchctl bootstrap gui/<uid>`. The login item starts the menu-bar app with no extra arguments.
+**Launch at login** writes `~/Library/LaunchAgents/<bundle-id>.plist` and loads it with `launchctl bootstrap gui/<uid>`. The login item starts the GUI with no extra arguments.
 
 | Variable | Used by | Default |
 | --- | --- | --- |

@@ -13,7 +13,7 @@ func terminalAndFileCommandSpecs() -> [String: JSONValue] {
             "optional": .object([
                 "shell": field("string", "Absolute shell path. Default: $SHELL, or /bin/zsh."),
                 "args": field("array", "Arguments after the shell path. Default [\"-l\"]."),
-                "cwd": field("string", "Working directory. Default: the process working directory."),
+                "cwd": field("string", "Working directory. Default: the current user's home."),
                 "env": field("object", "String environment overrides merged over the process environment."),
                 "cols": field("integer", "Columns. Default 120. Range 1...1024."),
                 "rows": field("integer", "Rows. Default 40. Range 1...1024."),
@@ -162,7 +162,12 @@ private func openTerminal(_ params: [String: JSONValue]) throws -> CommandResult
         throw PlatformError.invalidParams("args must not contain NUL")
     }
     let cwd = try resolveCWD(params)
-    let env = try optionalStringMap(params, "env") ?? [:]
+    var env = try optionalStringMap(params, "env") ?? [:]
+    if env["PATH"] == nil {
+        let inherited = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        let extra = inherited.split(separator: ":").filter { !macCommandPath.split(separator: ":").contains($0) }
+        env["PATH"] = ([macCommandPath] + extra.map(String.init)).joined(separator: ":")
+    }
     let cols = try dimension(params, "cols", default: 120)
     let rows = try dimension(params, "rows", default: 40)
     let opened = try TerminalControl.open(
@@ -469,7 +474,7 @@ private func resolveShell(_ params: [String: JSONValue]) throws -> String {
 }
 
 private func resolveCWD(_ params: [String: JSONValue]) throws -> String {
-    let cwd = try optionalString(params, "cwd") ?? FileManager.default.currentDirectoryPath
+    let cwd = try optionalString(params, "cwd") ?? FileManager.default.homeDirectoryForCurrentUser.path
     guard !cwd.isEmpty, !cwd.contains("\0") else {
         throw PlatformError.invalidParams("cwd must be a directory path")
     }

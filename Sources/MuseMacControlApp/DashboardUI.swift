@@ -20,6 +20,8 @@ struct DashboardContent: Equatable {
 
 @MainActor
 final class DashboardModel: ObservableObject {
+    @Published var messagesSelected = false
+    @Published var visible = false
     @Published var showUpdateSheet = false
     @Published private(set) var content: DashboardContent
     private let live: LiveDashboard?
@@ -86,6 +88,11 @@ final class DashboardModel: ObservableObject {
                 self?.refresh()
             }
         }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
     }
 
     func refresh() {
@@ -425,7 +432,7 @@ struct DashboardView: View {
 }
 
 @MainActor
-final class DashboardWindowController: NSWindowController {
+final class DashboardWindowController: NSWindowController, NSWindowDelegate {
     let model: DashboardModel
     private var languageObserver: NSObjectProtocol?
 
@@ -435,9 +442,11 @@ final class DashboardWindowController: NSWindowController {
         let window = NSWindow(contentViewController: host)
         window.title = AppLocalization.shared.string(.appName)
         window.setContentSize(NSSize(width: 920, height: 740))
-        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.contentMinSize = NSSize(width: 860, height: 600)
         window.isReleasedWhenClosed = false
         super.init(window: window)
+        window.delegate = self
         languageObserver = NotificationCenter.default.addObserver(
             forName: AppLocalization.didChangeNotification,
             object: nil,
@@ -452,10 +461,19 @@ final class DashboardWindowController: NSWindowController {
     required init?(coder: NSCoder) { nil }
 
     func present() {
-        model.start()
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         if window?.isVisible != true { window?.center() }
         showWindow(nil)
+        model.visible = true
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        model.visible = window?.occlusionState.contains(.visible) == true
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        model.visible = false
     }
 
     func presentUpdates() {

@@ -24,8 +24,7 @@ public enum LaunchAgentError: Error, Equatable, CustomStringConvertible {
 }
 
 public enum LaunchAgentPlist {
-    /// Menu-bar login item: the executable is started with no arguments.
-    /// `LSUIElement` keeps it out of the Dock. `--run-daemon` is not used here.
+    /// Launch the regular GUI at login. The daemon is a separate CLI mode.
     public static func make(label: String, executable: String) throws -> Data {
         guard validLabel(label) else { throw LaunchAgentError.invalidLabel }
         guard executable.hasPrefix("/"), !executable.contains("\0") else {

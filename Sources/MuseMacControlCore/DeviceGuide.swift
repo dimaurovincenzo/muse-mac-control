@@ -7,6 +7,10 @@ enum DeviceGuide {
 
     This Mac is a Muse device. Commands run as the signed-in user. Screen Recording is required for captures. Accessibility is required for mouse, keyboard, `ui.tree`, and `ui.action`.
 
+    ## Direct terminal access
+
+    Use `system.run` for one Bash command, or `terminal.open`, `terminal.write`, `terminal.read` and `terminal.close` for a persistent shell. Both start in the user’s home with Homebrew on PATH. No Terminal window or Accessibility permission is needed. Respect macOS permissions. For a necessary administrative task, explain it first and propose one short command via `system.run` with `as_admin: true`, no cwd. The Mac owner must review and authenticate locally. Never request passwords, automate approval, or retry a refusal.
+
     ## Prefer fewer round trips
 
     Each cloud invoke costs about 6 seconds. Local Mac execution is about 0.2 seconds. For a multi-step UI sequence, use `action.batch` with `capture_after: true` or `ui_tree_after: true` so the screenshot or tree returns in the same invoke. `action.batch` accepts at most 30 steps.

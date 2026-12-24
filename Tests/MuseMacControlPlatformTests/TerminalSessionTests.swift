@@ -7,6 +7,21 @@ import Testing
 
 @Suite(.serialized)
 struct TerminalSessionTests {
+    @Test func directShellMatchesBridgeEnvironment() throws {
+        let command = #"test "$PWD" = "$HOME" && test "$(/usr/bin/id -u)" = "\#(getuid())" && printf '%s' "$PATH""#
+        let once = CommandRegistry.run(command: "system.run", params: ["command": .string(command)], timeoutMS: 5000)
+        #expect(once.payload["exit_code"] == .int(0))
+        #expect(once.payload["stdout"] == .string(macCommandPath))
+
+        let opened = try openShell()
+        defer { closeSession(opened.id) }
+        writeLine(opened.id, command + " && echo")
+        let path = readText(opened.id, timeout: 5) { text in
+            normalizedLines(text).contains { $0.hasPrefix(macCommandPath) }
+        }
+        #expect(normalizedLines(path).contains { $0.hasPrefix(macCommandPath) })
+    }
+
     @Test func shellStatePersistsAcrossWrites() throws {
         let opened = try openShell()
         defer { closeSession(opened.id) }

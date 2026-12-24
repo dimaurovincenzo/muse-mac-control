@@ -75,7 +75,7 @@ enum MuseMacControlMain {
         KillSwitch.shared.use(UserDefaultsKillSwitchStore())
         let app = NSApplication.shared
         app.delegate = delegate
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.regular)
         app.run()
     }
 
@@ -144,6 +144,7 @@ final class AppRuntime: @unchecked Sendable {
     }
 
     func shutdown() async {
+        LocalAdminReview.shared.detachGUI()
         await supervisor.stopConnecting()
         await monitor.stop()
         await supervisor.disconnect()
@@ -161,9 +162,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dashboard: DashboardWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
         let runtime = AppRuntime()
         self.runtime = runtime
+        LocalAdminReview.shared.attachGUI(runtime.cache)
         let menu = MenuBarController(supervisor: runtime.supervisor, store: runtime.store, cache: runtime.cache)
         menu.openControlPanelHandler = { [weak self] in self?.openDashboard() }
         menu.openOnboardingHandler = { [weak self] in self?.openOnboarding() }
@@ -186,23 +187,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             accessibility: permissions.accessibility
         ) {
             openOnboarding()
+        } else {
+            openDashboard()
         }
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        // The signal path already owns shutdown and exits on its own.
-        // Waiting here would block the main thread while that work runs.
-        guard shutdownGate.begin() else { return }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let window = onboarding?.window, window.isVisible || window.isMiniaturized {
+            window.deminiaturize(nil)
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openDashboard()
+        }
+        return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard shutdownGate.begin() else { return .terminateLater }
         let runtime = runtime
-        let group = DispatchGroup()
-        group.enter()
-        Task.detached {
+        Task {
             _ = await runBoundedShutdown {
                 await runtime?.shutdown()
             }
-            group.leave()
+            NSApp.reply(toApplicationShouldTerminate: true)
         }
-        _ = group.wait(timeout: .now() + 1.5)
+        return .terminateLater
     }
 
     private func openOnboarding() {

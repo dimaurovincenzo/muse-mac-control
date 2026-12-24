@@ -38,7 +38,7 @@ public enum CommandRegistry {
         var commands: [String: JSONValue] = [
             "system.run": .object([
                 "description": .string(
-                    "Run a shell command on this Mac and return stdout, stderr and exit code. Output over 96 KiB per stream is truncated."
+                    "Run /bin/bash directly on this Mac as the signed-in user, with macOS tools and Homebrew. Return stdout, stderr and exit code. Output over 96 KiB per stream is truncated."
                 ),
                 "required": .object([
                     "command": .object([
@@ -47,6 +47,7 @@ public enum CommandRegistry {
                     ]),
                 ]),
                 "optional": .object([
+                    "as_admin": field("boolean", "Propose one command for local review and macOS authentication in the GUI. No cwd, scripts with line breaks, passwords or interactive shells. Default false."),
                     "cwd": .object([
                         "type": .string("string"),
                         "description": .string("Working directory. Default: the current user's home."),
@@ -93,6 +94,8 @@ public enum CommandRegistry {
         let result: CommandResult
         if KillSwitch.shared.isActive() {
             result = .failure(killSwitchError)
+        } else if LocalAdminReview.shared.isBusy {
+            result = .failure("admin_review_pending: wait for the local user")
         } else {
             result = OutboundBudget.enforce(
                 execute(command: command, params: params, timeoutMS: timeoutMS, chatSession: chatSession)

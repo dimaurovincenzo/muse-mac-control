@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-24
+
+### Fixed
+
+- Messaging checks account status only while visible. Switching tabs no longer starts listeners or waits for worker shutdown on the UI thread.
+- The Dock icon reopens the panel. Command-Q quits with asynchronous cleanup, while closing the window keeps the connection active.
+- Direct commands and terminal sessions start in the user’s home directory and include the desktop bridge’s Homebrew paths.
+
+### Added
+
+- The connected Mac app can present a single administrative command for local review and macOS authentication. The owner sees the proposed command and can cancel. The result is returned to Muse on success. No password is stored by MuseMacControl.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added
